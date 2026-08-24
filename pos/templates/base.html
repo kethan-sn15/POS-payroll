@@ -1,0 +1,1540 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="auto">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="description" content="Restaurant Chain Management Portal">
+    <title>{% block title %}Sip & Snack Portal{% endblock %}</title>
+
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='img/favicon.png') }}">
+    <link rel="shortcut icon" href="{{ url_for('static', filename='img/favicon.png') }}">
+
+    <!-- Progressive Web App (installable) -->
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#1d2433">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Sip & Snack">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+    <script>
+      if ('serviceWorker' in navigator) {
+        // Proactively refresh the offline-critical screens on every
+        // successful online open — not reliant on staff happening to click
+        // into Menu or Orders that day. Runs automatically, in the
+        // background, with no visible effect while online.
+        function warmOfflineRoutes() {
+          if (!navigator.onLine || !navigator.serviceWorker.controller) return;
+          navigator.serviceWorker.controller.postMessage({
+            type: 'WARM_ROUTES', routes: ['/', '/orders/new', '/orders/']
+          });
+        }
+        window.addEventListener('load', function () {
+          // updateViaCache: 'none' + an explicit update() call means a new
+          // deploy is picked up on the very next app open, instead of
+          // sitting stale for up to ~24h waiting on the browser's own
+          // default update-check timer.
+          navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {
+            reg.update().catch(function () {});
+            navigator.serviceWorker.ready.then(warmOfflineRoutes);
+          }).catch(function (err) {
+            console.log('Service worker registration failed:', err);
+          });
+        });
+        window.addEventListener('online', warmOfflineRoutes);
+      }
+      // Ask the browser not to evict this app's offline cache under storage
+      // pressure — matters for a device that sits closed/unused for a long
+      // stretch, so the cached menu/order screens are still there whenever
+      // it's next opened, not silently cleared in the meantime.
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().catch(function () {});
+      }
+    </script>
+
+    <!-- Local Fonts - Roboto -->
+    <link href="{{ url_for('static', filename='css/roboto.css') }}" rel="stylesheet">
+
+    <!-- Bootstrap CSS -->
+    <link href="{{ url_for('static', filename='css/bootstrap.min.css') }}" rel="stylesheet">
+    <!-- Remix Icon -->
+    <link href="{{ url_for('static', filename='vendor/remixicon/remixicon.css') }}" rel="stylesheet">
+    <!-- Dashboard CSS -->
+    <link href="{{ url_for('static', filename='css/dashboard.css') }}" rel="stylesheet">
+
+    <!-- Material Design Card Styles -->
+    <style>
+    /* Material Design Card Styles */
+    .card {
+        border: none;
+        border-radius: 8px;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.08);
+        transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+        background: #ffffff;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    .card:hover {
+        box-shadow: 0 8px 16px rgba(0, 0, 0, 0.15), 0 4px 8px rgba(0, 0, 0, 0.12);
+        transform: translateY(-1px);
+    }
+
+    .card .card-header {
+        background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+        border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+        border-radius: 8px 8px 0 0 !important;
+        padding: 16px 20px;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    .card .card-header .card-title {
+        font-weight: 500;
+        font-size: 18px;
+        margin: 0;
+        color: #000000;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    .card .card-body {
+        padding: 20px;
+        color: #000000;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    /* Compact Material Design inspired styles for stats cards */
+    .stats-card {
+        border: none;
+        border-radius: 4px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
+        transition: all 0.2s ease;
+        background: #ffffff;
+        position: relative;
+        overflow: hidden;
+    }
+
+    .stats-card::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 3px;
+        height: 100%;
+        background: currentColor;
+    }
+
+    .stats-card:hover {
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16), 0 2px 4px rgba(0, 0, 0, 0.12);
+    }
+
+    /* Stats card content layout */
+    .stats-content {
+        padding: 8px;
+    }
+
+    .stats-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 4px;
+        min-height: 24px;
+    }
+
+    .stats-text {
+        flex: 1;
+        margin-right: 8px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        min-height: 24px;
+    }
+
+    .stats-card .card-body {
+        padding: 8px;
+        color: #000000;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    .stats-card .stats-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .stats-card .stats-icon i {
+        font-size: 32px;
+        line-height: 1;
+        margin: 0;
+        padding: 0;
+        display: block;
+        color: #000000;
+    }
+
+    .stats-card .stats-title {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        margin-bottom: 2px;
+        opacity: 0.8;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    .stats-card .stats-value {
+        font-size: 20px;
+        font-weight: 500;
+        line-height: 1.1;
+        margin: 0;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    /* Darker Material Design color variants */
+    .stats-card-info {
+        color: #00838f;
+    }
+
+    .stats-card-warning {
+        color: #e65100;
+    }
+
+    .stats-card-success {
+        color: #157a5e;
+    }
+
+    .stats-card-primary {
+        color: #0d47a1;
+    }
+
+    .stats-card-cash {
+        color: #495057;
+    }
+
+    .stats-card-phonepe {
+        color: #5f259f;
+    }
+
+    /* Enhanced button styles */
+    .btn {
+        border-radius: 6px;
+        font-weight: 500;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        transition: all 0.2s ease;
+    }
+
+    .btn:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+    }
+
+    /* Form controls */
+    .form-control, .form-select {
+        border-radius: 6px;
+        border: 1px solid #ced4da;
+        color: #000000;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        transition: all 0.2s ease;
+    }
+
+    .form-control:focus, .form-select:focus {
+        border-color: #007bff;
+        box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+        transform: translateY(-1px);
+    }
+
+    /* Table styling */
+    .table {
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    /* Prevent table responsive from causing unwanted scrollbars */
+    .table-responsive {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    /* Specifically prevent orders table from showing scrollbars during dropdown interactions */
+    .orders-table .table-responsive {
+        overflow: visible !important;
+    }
+
+    /* Ensure dropdowns in tables don't cause layout shifts */
+    .table .dropdown-menu {
+        min-width: 160px;
+        position: absolute;
+        z-index: 1030;
+    }
+
+    /* Icon utility class for Remix Icon */
+    .icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 20px;
+        line-height: 1;
+        color: inherit;
+    }
+
+    .icon-sm {
+        font-size: 16px;
+    }
+
+    .icon-lg {
+        font-size: 24px;
+    }
+
+    .btn .icon {
+        vertical-align: middle;
+        margin-top: -2px;
+    }
+
+    .btn-sm .icon {
+        font-size: 18px;
+        margin-top: -2px;
+    }
+
+    .dropdown-item .icon {
+        font-size: 20px;
+        margin-top: -2px;
+    }
+
+    /* Bootstrap Icons - High Quality and Crisp */
+    .bi {
+        font-family: bootstrap-icons !important;
+        font-style: normal;
+        font-weight: 400 !important;
+        font-variant: normal;
+        text-transform: none;
+        line-height: 1;
+        vertical-align: -0.125em;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
+        font-feature-settings: "liga" 1, "calt" 0;
+        font-variant-ligatures: common-ligatures;
+        -webkit-font-feature-settings: "liga", "calt" 0;
+        transform: translateZ(0);
+        backface-visibility: hidden;
+        /* Color will be inherited from parent or default to black for non-action elements */
+        color: #000000;
+    }
+
+    /* Specific sizing for action buttons - inherit color from parent */
+    .btn .bi {
+        font-size: 1.1em;
+        vertical-align: -0.1em;
+        color: inherit;
+    }
+
+    .dropdown-item .bi {
+        font-size: 1.2em;
+        vertical-align: -0.08em;
+        color: inherit;
+    }
+
+    /* Force dropdown menus to not cause parent container overflow */
+    .table-responsive .dropdown-menu {
+        position: fixed !important;
+        z-index: 1030;
+    }
+
+    /* Ensure dropdown toggles don't cause layout shifts */
+    .table-responsive .dropdown-toggle {
+        position: relative;
+    }
+
+    .table-responsive .dropdown-toggle:focus {
+        box-shadow: none;
+    }
+
+    /* Sidebar overflow handling to avoid horizontal scrollbars */
+    .sidebar {
+        overflow-x: hidden;
+    }
+
+    .sidebar .offcanvas-body {
+        overflow-x: hidden;
+        overflow-y: auto;
+        -ms-overflow-style: none; /* IE and Edge */
+        scrollbar-width: none; /* Firefox */
+        /* Prevent layout shift when vertical scrollbar appears on expand */
+        scrollbar-gutter: stable both-edges;
+    }
+
+    /* Hide scrollbar in WebKit-based browsers while retaining scrollability */
+    .sidebar .offcanvas-body::-webkit-scrollbar {
+        width: 0;
+    }
+
+    .sidebar .sidebar-header {
+        background-color: #f3f4f6;
+        padding: 1.25rem 1rem;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.4);
+        box-shadow: inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+        /* Keep the Sip & Snack brand pinned at the top while the menu list
+           below it scrolls (e.g. when Inventory / Users sub-items expand). */
+        position: sticky;
+        top: 0;
+        z-index: 3;
+    }
+
+    .sidebar .sidebar-logo-link {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        width: 100%;
+        text-decoration: none;
+        color: #111827;
+        position: relative;
+        z-index: 1;
+    }
+
+    .sidebar .sidebar-logo-mark {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        background: #1f2937;
+        box-shadow: 0 14px 28px rgba(15, 23, 42, 0.35), 0 2px 6px rgba(15, 23, 42, 0.18);
+        overflow: hidden;
+    }
+
+    .sidebar .sidebar-logo-mark img {
+        width: 48px;
+        height: 48px;
+        object-fit: contain;
+        filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.4));
+    }
+
+    .sidebar .sidebar-logo-text {
+        display: flex;
+        flex-direction: column;
+        gap: 0.125rem;
+        min-width: 0;
+    }
+
+    .sidebar .sidebar-logo-text .brand-title {
+        font-size: 0.98rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: #0f172a;
+        margin: 0;
+    }
+
+    .sidebar .sidebar-logo-text .brand-subtitle {
+        font-size: 0.62rem;
+        letter-spacing: 0.24em;
+        text-transform: uppercase;
+        color: rgba(30, 41, 59, 0.65);
+        font-weight: 500;
+        margin: 0;
+        white-space: nowrap;
+    }
+
+    /* Ensure nav links truncate and don't force width overflow */
+    .sidebar .nav .nav-link {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-decoration: none; /* never underline sidebar links */
+        min-width: 0; /* Allow flex items to shrink below content size */
+        padding: 0.5rem 0.5rem 0.5rem 0.75rem; /* Tighten right padding to keep toggle visible */
+        width: 100%;
+    }
+
+    /* Ensure nav-link text content truncates properly */
+    .sidebar .nav .nav-link .nav-link-label {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* Ensure parent flex container doesn't overflow */
+    .sidebar .nav .nav-item > .d-flex {
+        min-width: 0; /* Allow flex container to shrink */
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        width: 100%;
+        padding-right: 0.25rem; /* Reserve space for scrollbar */
+    }
+
+    /* Ensure nav-link in flex container can shrink */
+    .sidebar .nav .nav-item > .d-flex > .nav-link {
+        min-width: 0;
+        flex: 1 1 auto;
+        overflow: hidden;
+    }
+
+    /* Ensure icons don't cause overflow */
+    .sidebar .nav .nav-link .icon {
+        flex-shrink: 0; /* Don't shrink icons */
+    }
+
+    /* Prevent nested nav lists from exceeding container width */
+    .sidebar .nav.flex-column.ms-3 {
+        width: 100%;
+        min-width: 0; /* Allow nested nav to shrink */
+    }
+
+    /* Ensure sub-nav items truncate properly */
+    .sidebar .nav.flex-column.ms-3 .nav-link {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0; /* Allow to shrink */
+        max-width: 100%;
+        overflow: hidden; /* Ensure text truncates */
+    }
+
+    /* Ensure sub-nav text truncates while keeping icon visible */
+    .sidebar .nav.flex-column.ms-3 .nav-link .icon {
+        flex-shrink: 0; /* Don't shrink icons */
+    }
+
+    /* Match expand/collapse button background with nav item state */
+    .sidebar .nav .nav-item .btn-link {
+        background-color: transparent;
+        color: inherit;
+        border: none;
+        line-height: 1;
+        border-radius: 4px;
+        text-decoration: none; /* remove underline on toggle */
+        position: relative; /* keep above link to avoid accidental navigation */
+        z-index: 1;
+        flex-shrink: 0; /* Preserve width for toggle button */
+        margin-right: 0.5rem; /* Keep chevron clear of sidebar edge */
+    }
+
+    .sidebar .nav .nav-item .btn-link:focus {
+        box-shadow: none;
+        text-decoration: none; /* ensure no underline on focus */
+    }
+
+    /* When the main nav link is active or hovered, keep toggle background in sync */
+    .sidebar .nav .nav-item .nav-link.active + .btn-link,
+    .sidebar .nav .nav-item .nav-link:hover + .btn-link,
+    .sidebar .nav .nav-item .btn-link:hover {
+        background-color: #e9ecef; /* match active gray */
+        text-decoration: none; /* ensure no underline on hover */
+    }
+
+    /* Keep expand chevron steady and provide smooth rotation without reflow */
+    .sidebar .nav .nav-item .btn-link .icon {
+        transition: transform 0.2s ease;
+        will-change: transform;
+        display: inline-block !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+    }
+
+    .sidebar .nav .nav-item .btn-link[aria-expanded="true"] .icon {
+        transform: rotate(180deg);
+    }
+
+    /* Ensure active nav-link background is consistent */
+    .sidebar .nav .nav-link.active {
+        background-color: #e9ecef;
+        border-radius: 0 4px 4px 0; /* no rounding on the left */
+    }
+
+    /* Hide scrollbars specifically for orders table when modal/dropdown is active */
+    .modal-open .orders-table .table-responsive::-webkit-scrollbar,
+    .modal-open .orders-table .table-responsive {
+        overflow: hidden !important;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+    }
+
+    .modal-open .orders-table .table-responsive::-webkit-scrollbar {
+        display: none;
+    }
+
+    .table thead th {
+        font-weight: 600;
+        text-transform: uppercase;
+        font-size: 12px;
+        letter-spacing: 0.5px;
+        border-bottom: 2px solid #dee2e6;
+        color: #000000;
+    }
+
+    /* Link styling */
+    a {
+        color: #000000;
+        text-decoration: none;
+    }
+
+    a:hover {
+        color: #333333;
+        text-decoration: underline;
+    }
+
+    /* Sidebar nav - professional hover, no underline */
+    .sidebar .nav .nav-link {
+        transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+        position: relative;
+    }
+
+    .sidebar .nav .nav-link:hover,
+    .sidebar .nav .nav-link:focus {
+        text-decoration: none;
+        background-color: #e7f1ff; /* subtle brand hover */
+        color: #0d6efd; /* bootstrap primary */
+        box-shadow: inset 3px 0 0 0 #0d6efd; /* left accent bar */
+        border-radius: 0 4px 4px 0; /* keep left edge flush */
+    }
+
+    /* Hover the whole header row (link + toggle) for sections with subnav */
+    .sidebar .nav .nav-item > .d-flex:hover {
+        background-color: #e7f1ff;
+        border-radius: 0 4px 4px 0;
+    }
+
+    /* Prevent underline on sidebar links even on hover/focus */
+    .sidebar .nav .nav-link:hover,
+    .sidebar .nav .nav-link:focus {
+        text-decoration: none;
+    }
+
+    /* Keep toggle button in sync on hover */
+    .sidebar .nav .nav-item > .d-flex:hover .btn-link {
+        background-color: #e7f1ff;
+    }
+
+    /* Dark action button colors - different colors for different actions */
+    .text-info {
+        color: #000080 !important; /* Dark blue for view actions */
+    }
+
+    .text-primary {
+        color: #157a5e !important; /* Dark green for edit actions */
+    }
+
+    .text-danger {
+        color: #8B0000 !important; /* Dark red for delete actions */
+    }
+
+    .text-success {
+        color: #000000 !important;
+    }
+
+    .text-warning {
+        color: #000000 !important;
+    }
+
+    .text-secondary {
+        color: #000000 !important;
+    }
+
+    /* Dark outline button colors for timesheets */
+    .btn-outline-primary {
+        color: #000080 !important; /* Dark blue for view */
+        border-color: #000080 !important;
+    }
+
+    .btn-outline-primary:hover {
+        background-color: #000080 !important;
+        color: #ffffff !important;
+    }
+
+    .btn-outline-success {
+        color: #157a5e !important; /* Dark green for approve */
+        border-color: #157a5e !important;
+    }
+
+    .btn-outline-success:hover {
+        background-color: #0f5f49 !important;
+        color: #ffffff !important;
+    }
+
+    .btn-outline-danger {
+        color: #8B0000 !important; /* Dark red for edit/delete */
+        border-color: #8B0000 !important;
+    }
+
+    .btn-outline-danger:hover {
+        background-color: #8B0000 !important;
+        color: #ffffff !important;
+    }
+
+    .btn-outline-warning {
+        color: #000000 !important;
+        border-color: #000000 !important;
+    }
+
+    .btn-outline-warning:hover {
+        background-color: #000000 !important;
+        color: #ffffff !important;
+    }
+
+    .btn-outline-secondary {
+        color: #000000 !important;
+        border-color: #000000 !important;
+    }
+
+    .btn-outline-secondary:hover {
+        background-color: #000000 !important;
+        color: #ffffff !important;
+    }
+
+    /* Alert styling */
+    .alert {
+        border-radius: 6px;
+        border: none;
+        font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    /* Modal scrollbar fix */
+    .modal-backdrop {
+        z-index: 1040;
+    }
+
+    .modal {
+        z-index: 1050;
+    }
+
+    /* Ensure modal doesn't cause layout shifts */
+    .modal-open {
+        overflow: hidden !important;
+        padding-right: 0 !important;
+    }
+
+    /* Force body to not scroll when modal is open */
+    .modal-open body {
+        overflow: hidden !important;
+        position: fixed !important;
+        width: 100% !important;
+    }
+
+    /* Override Bootstrap's modal padding behavior */
+    body.modal-open {
+        padding-right: 0 !important;
+        overflow: hidden !important;
+    }
+
+    /* Ensure no scrollbar appears */
+    body.modal-open::-webkit-scrollbar {
+        display: none;
+    }
+
+    body.modal-open {
+        -ms-overflow-style: none;
+        scrollbar-width: none;
+    }
+
+    /* Fix for dropdown menu positioning */
+    .dropdown-menu {
+        z-index: 1030;
+    }
+
+    /* Prevent dropdowns from causing scrollbars */
+    .dropdown.show {
+        position: static;
+    }
+
+    .dropdown-menu.show {
+        position: absolute;
+        z-index: 1030;
+    }
+
+    /* Specific fix for status update modal */
+    #statusConfirmModal.modal {
+        --bs-modal-zindex: 1050;
+    }
+
+    #statusConfirmModal.modal .modal-backdrop {
+        --bs-modal-backdrop-zindex: 1040;
+    }
+
+    /* Apply active gray to the entire header row (link + toggle) when section is active */
+    .sidebar .nav .nav-item .bg-nav-active {
+        background-color: #e9ecef;
+        border-radius: 0 4px 4px 0; /* no rounding on the left */
+    }
+
+    /* Center the expand/collapse chevron inside its area and keep sizes consistent */
+    .sidebar .nav .nav-item .btn-link {
+        width: 32px;
+        height: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        flex-shrink: 0; /* Never shrink the button */
+        min-width: 32px; /* Ensure button always has space */
+    }
+
+    /* ============================================================
+       Mobile app shell (PWA) — phone-first layout for store managers
+       Desktop (>= md) keeps the original fixed sidebar untouched.
+       ============================================================ */
+    :root {
+        --sns-topbar-h: 56px;
+        --sns-bottomnav-h: 64px;
+    }
+
+    /* The hidden slide-in menu (offcanvas-end) sits off-screen to the right;
+       clip horizontal overflow so it never creates a sideways scroll / cut-off. */
+    html { overflow-x: hidden; }
+
+    /* Responsive shell: phones + tablet-portrait get a single full-width column
+       with the slide-in drawer + bottom nav; the fixed sidebar only appears on
+       wide screens (>= lg / tablet-landscape / desktop). */
+    .app-shell {
+        display: grid;
+        grid-template-columns: 1fr;
+        grid-column-gap: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+    }
+    /* Below lg: the drawer is position:fixed, so the .sidebar wrapper must not
+       reserve any height — otherwise every page's content is pushed off-screen. */
+    @media (max-width: 991.98px) {
+        .app-shell { display: block; }
+        .sidebar { min-height: 0 !important; height: auto !important; }
+    }
+    @media (min-width: 992px) {
+        /* minmax(0,1fr) stops wide content (tables) from widening the column. */
+        .app-shell { grid-template-columns: 220px minmax(0, 1fr); }
+        .sidebar { position: sticky; top: 0; height: 100dvh; align-self: start; }
+    }
+
+    /* Mobile top app bar */
+    .mobile-topbar {
+        position: fixed;
+        top: 0; left: 0; right: 0;
+        height: calc(var(--sns-topbar-h) + env(safe-area-inset-top));
+        padding-top: env(safe-area-inset-top);
+        display: flex;
+        align-items: center;
+        gap: .25rem;
+        padding-left: .25rem;
+        padding-right: .5rem;
+        background: #0d6efd;
+        color: #fff;
+        z-index: 1035;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, .18);
+    }
+    .mobile-topbar .topbar-btn {
+        color: #fff;
+        background: transparent;
+        border: none;
+        width: 44px; height: 44px;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 24px;
+        border-radius: 8px;
+        text-decoration: none;
+    }
+    .mobile-topbar .topbar-btn:active { background: rgba(255, 255, 255, .18); }
+    .mobile-topbar .topbar-brand {
+        color: #fff !important;
+        font-weight: 600;
+        font-size: 1.05rem;
+        text-decoration: none;
+        flex: 1 1 auto;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .mobile-topbar .topbar-brand:hover { color: #fff !important; text-decoration: none; }
+
+    /* Bottom navigation (thumb zone) — primary store-manager actions */
+    .mobile-bottomnav {
+        position: fixed;
+        bottom: 0; left: 0; right: 0;
+        height: calc(var(--sns-bottomnav-h) + env(safe-area-inset-bottom));
+        padding-bottom: env(safe-area-inset-bottom);
+        display: flex;
+        background: #fff;
+        border-top: 1px solid #e5e7eb;
+        box-shadow: 0 -2px 8px rgba(0, 0, 0, .06);
+        z-index: 1035;
+    }
+    .mobile-bottomnav a,
+    .mobile-bottomnav button {
+        flex: 1 1 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        border: none;
+        background: transparent;
+        color: #6b7280 !important;
+        font-size: .68rem;
+        font-weight: 500;
+        text-decoration: none;
+        padding: 6px 2px;
+        min-width: 0;
+    }
+    .mobile-bottomnav a i,
+    .mobile-bottomnav button i { font-size: 22px; line-height: 1; }
+    .mobile-bottomnav a span,
+    .mobile-bottomnav button span {
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+    }
+    .mobile-bottomnav a.active { color: #0d6efd !important; }
+    .mobile-bottomnav a:active,
+    .mobile-bottomnav button:active { background: #f3f4f6; }
+
+    /* Center "New Sale" action stands out as a floating button */
+    .mobile-bottomnav a.bn-primary { color: #0d6efd !important; }
+    .mobile-bottomnav a.bn-primary i {
+        background: #0d6efd; color: #fff;
+        width: 46px; height: 46px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        margin-top: -20px;
+        box-shadow: 0 3px 8px rgba(13, 110, 253, .4);
+    }
+
+    /* Phone-only: clear the fixed bars + bigger tap targets */
+    @media (max-width: 767.98px) {
+        main {
+            padding-top: calc(var(--sns-topbar-h) + env(safe-area-inset-top) + .5rem) !important;
+            padding-bottom: calc(var(--sns-bottomnav-h) + env(safe-area-inset-bottom) + 1rem) !important;
+            margin-left: 0 !important;
+        }
+        /* >=16px keeps iOS from zooming the page when an input is focused */
+        .form-control, .form-select, input, textarea, select {
+            font-size: 16px !important;
+        }
+        .btn { min-height: 44px; }
+        /* The desktop user panel is pinned at a fixed 220px width; hide it on
+           phones (logout lives in the top bar and the sidebar instead). */
+        #user-section { display: none !important; }
+    }
+
+    /* ============================================================
+       PREMIUM THEME — a deliberate, professional look across the app.
+       Warm paper background, emerald accent, ink top bar, soft cards.
+       ============================================================ */
+    :root {
+        --sns-ink: #1d2433;
+        --sns-ink-soft: #3a4150;
+        --sns-bg: #f4f3ef;
+        --sns-surface: #ffffff;
+        --sns-primary: #157a5e;
+        --sns-primary-dark: #0f5f49;
+        --sns-primary-soft: #e7f3ee;
+        --sns-border: #e9e7e1;
+        --sns-muted: #6b7280;
+        --bs-primary: #157a5e;
+        --bs-primary-rgb: 21,122,94;
+    }
+    body {
+        background: var(--sns-bg);
+        color: var(--sns-ink);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        /* A touch larger for easy reading at the counter / from a step back. */
+        font-size: 1.04rem;
+        line-height: 1.5;
+    }
+    h1, h2, h3, h4, h5, .h1, .h2, .h3, .h4, .h5 {
+        color: var(--sns-ink); font-weight: 600; letter-spacing: -.01em;
+    }
+    .text-muted { color: var(--sns-muted) !important; }
+
+    /* Cards — soft, premium */
+    .card {
+        border: 1px solid var(--sns-border);
+        border-radius: 16px;
+        box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 6px rgba(16,24,40,.05);
+        background: var(--sns-surface);
+    }
+    .card:hover { transform: none; box-shadow: 0 6px 18px rgba(16,24,40,.08); }
+    .card .card-header {
+        background: transparent;
+        border-bottom: 1px solid var(--sns-border);
+        padding: 14px 18px;
+    }
+    .card .card-header .card-title { color: var(--sns-ink); font-weight: 600; }
+
+    /* Buttons — refined, no cheap hover jump */
+    .btn { border-radius: 11px; font-weight: 600; letter-spacing: .01em; padding: .55rem 1rem;
+        transition: background-color .15s ease, color .15s ease, box-shadow .15s ease, opacity .15s ease; }
+    .btn:hover { transform: none !important; box-shadow: none; }
+    .btn-primary, .btn-success { background: var(--sns-primary); border-color: var(--sns-primary); color: #fff; }
+    .btn-primary:hover, .btn-primary:focus, .btn-success:hover, .btn-success:focus {
+        background: var(--sns-primary-dark); border-color: var(--sns-primary-dark); color: #fff; }
+    .btn-outline-secondary { color: var(--sns-ink-soft) !important; border-color: #d7d4cd !important; }
+    .btn-outline-secondary:hover { background: var(--sns-ink) !important; border-color: var(--sns-ink) !important; color: #fff !important; }
+    .btn-link { color: var(--sns-primary); }
+
+    /* Forms — calmer, rounded */
+    .form-control, .form-select { border-radius: 11px; border: 1px solid #dcd9d2; padding: .6rem .85rem; color: var(--sns-ink); }
+    .form-control:focus, .form-select:focus { border-color: var(--sns-primary); box-shadow: 0 0 0 .2rem rgba(21,122,94,.15); transform: none; }
+    .form-label { font-weight: 600; font-size: .9rem; color: var(--sns-ink-soft); }
+
+    /* Badges */
+    .badge { font-weight: 600; border-radius: 8px; padding: .4em .62em; }
+    .badge.bg-primary { background: var(--sns-primary) !important; }
+    .badge.bg-success { background: var(--sns-primary) !important; }
+
+    /* Premium dark top bar */
+    .mobile-topbar { background: var(--sns-ink) !important; box-shadow: 0 1px 10px rgba(0,0,0,.18); }
+
+    /* Refined bottom nav */
+    .mobile-bottomnav { box-shadow: 0 -1px 12px rgba(16,24,40,.06); border-top: 1px solid var(--sns-border); }
+    .mobile-bottomnav a.active { color: var(--sns-primary) !important; }
+    .mobile-bottomnav a.bn-primary { color: var(--sns-primary) !important; }
+    .mobile-bottomnav a.bn-primary i { background: var(--sns-primary); box-shadow: 0 5px 14px rgba(21,122,94,.42); }
+
+    /* Sidebar accents in brand green */
+    .sidebar .nav .nav-link.active,
+    .sidebar .nav .nav-link:hover,
+    .sidebar .nav .nav-link:focus {
+        background-color: var(--sns-primary-soft) !important;
+        color: var(--sns-primary) !important;
+        box-shadow: inset 3px 0 0 0 var(--sns-primary) !important;
+    }
+
+    /* Alerts — soft */
+    .alert { border-radius: 12px; border: 1px solid transparent; }
+    .alert-success { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
+
+    /* Order/menu item tiles look like clean product cards */
+    .menu-item-btn {
+        background: var(--sns-surface) !important;
+        border: 1px solid var(--sns-border) !important;
+        border-radius: 14px !important;
+        color: var(--sns-ink) !important;
+        box-shadow: 0 1px 2px rgba(16,24,40,.04);
+        transition: border-color .15s ease, box-shadow .15s ease;
+    }
+    .menu-item-btn:hover, .menu-item-btn:active, .menu-item-btn:focus, .menu-item-btn:focus-visible {
+        border-color: var(--sns-primary) !important;
+        box-shadow: 0 5px 14px rgba(21,122,94,.16);
+        background: var(--sns-surface) !important;
+        color: var(--sns-ink) !important;
+    }
+    /* Keep the item NAME + PRICE readable in every state. Bootstrap's button
+       active/focus state turns the text white, which made the name+price
+       disappear on the white tile when a manager tapped an item. */
+    .menu-item-btn .fw-bold,
+    .menu-item-btn:hover .fw-bold,
+    .menu-item-btn:active .fw-bold,
+    .menu-item-btn:focus .fw-bold,
+    .menu-item-btn:focus-visible .fw-bold { color: var(--sns-ink) !important; }
+    .menu-item-btn .text-muted { color: var(--sns-muted) !important; }
+
+    /* Tables — lighter, roomier */
+    .table thead th { color: var(--sns-ink-soft); border-bottom: 1px solid var(--sns-border); }
+    .table td, .table th { border-color: var(--sns-border); }
+
+    /* Bootstrap has no purple utility — used for payroll-expense stats to
+       keep them visually distinct from order revenue (both money, but from
+       different domains) without reaching for an inline style each time. */
+    .text-purple { color: #6f42c1 !important; }
+    .bg-purple { background-color: #6f42c1 !important; color: #fff !important; }
+
+    /* Comfortable tap height for action buttons in mobile-card rows (Orders,
+       Inventory) without widening btn-sm's compact horizontal padding — a
+       few buttons side by side on a phone can't afford full btn-default
+       width, but still need >=40px of tap height per touch-target guidance. */
+    .btn-touch.btn-sm { min-height: 40px; padding-top: .5rem; padding-bottom: .5rem; }
+    </style>
+
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+    <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+        <symbol id="calendar3" viewBox="0 0 16 16">
+            <path d="M14 0H2a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V2a2 2 0 0 0-2-2zM1 3.857C1 3.384 1.448 3 2 3h12c.552 0 1 .384 1 .857v10.286c0 .473-.448.857-1 .857H2c-.552 0-1-.384-1-.857V3.857z"/>
+            <path d="M6.5 7a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-9 3a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-9 3a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm3 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"/>
+        </symbol>
+        <symbol id="cart" viewBox="0 0 16 16">
+            <path d="M0 1.5A.5.5 0 0 1 .5 1H2a.5.5 0 0 1 .485.379L2.89 3H14.5a.5.5 0 0 1 .49.598l-1 5a.5.5 0 0 1-.465.401l-9.397.472L4.415 11H13a.5.5 0 0 1 0 1H4a.5.5 0 0 1-.491-.408L2.01 3.607 1.61 2H.5a.5.5 0 0 1-.5-.5zM3.102 4l.84 4.479 9.144-.459L13.89 4H3.102zM5 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-7 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/>
+        </symbol>
+        <symbol id="chevron-right" viewBox="0 0 16 16">
+            <path fill-rule="evenodd" d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z"/>
+        </symbol>
+        <symbol id="door-closed" viewBox="0 0 16 16">
+            <path d="M3 2a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v13h1.5a.5.5 0 0 1 0 1h-13a.5.5 0 0 1 0-1H3V2zm1 13h8V2H4v13z"/>
+            <path d="M9 9a1 1 0 1 0 2 0 1 1 0 0 0-2 0z"/>
+        </symbol>
+        <symbol id="file-earmark" viewBox="0 0 16 16">
+            <path d="M14 4.5V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2h5.5L14 4.5zm-3 0A1.5 1.5 0 0 1 9.5 3V1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4.5h-2z"/>
+        </symbol>
+        <symbol id="file-earmark-text" viewBox="0 0 16 16">
+            <path d="M5.5 7a.5.5 0 0 0 0 1h5a.5.5 0 0 0 0-1h-5zM5 9.5a.5.5 0 0 1 .5-.5h5a.5.5 0 0 1 0 1h-5a.5.5 0 0 1-.5-.5zm0 2a.5.5 0 0 1 .5-.5h2a.5.5 0 0 1 0 1h-2a.5.5 0 0 1-.5-.5z"/>
+            <path d="M9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.5L9.5 0zm0 1v2A1.5 1.5 0 0 0 11 4.5h2V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1h5.5z"/>
+        </symbol>
+        <symbol id="gear-wide-connected" viewBox="0 0 16 16">
+            <path d="M7.068.727c.243-.97 1.62-.97 1.864 0l.071.286a.96.96 0 0 0 1.622.434l.205-.211c.695-.719 1.888-.03 1.613.931l-.08.284a.96.96 0 0 0 1.187 1.187l.283-.081c.96-.275 1.65.918.931 1.613l-.211.205a.96.96 0 0 0 .434 1.622l.286.071c.97.243.97 1.62 0 1.864l-.286.071a.96.96 0 0 0-.434 1.622l.211.205c.719.695.03 1.888-.931 1.613l-.284-.08a.96.96 0 0 0-1.187 1.187l.081.283c.275.96-.918 1.65-1.613.931l-.205-.211a.96.96 0 0 0-1.622.434l-.071.286c-.243.97-1.62.97-1.864 0l-.071-.286a.96.96 0 0 0-1.622-.434l-.205.211c-.695.719-1.888.03-1.613-.931l.08-.284a.96.96 0 0 0-1.186-1.187l-.284.081c-.96.275-1.65-.918-.931-1.613l.211-.205a.96.96 0 0 0-.434-1.622l-.286-.071c-.97-.243-.97-1.62 0-1.864l.286-.071a.96.96 0 0 0 .434-1.622l-.211-.205c-.719-.695-.03-1.888.931-1.613l.284.08a.96.96 0 0 0 1.187-1.186l-.081-.284c-.275-.96.918-1.65 1.613-.931l.205.211a.96.96 0 0 0 1.622-.434l.071-.286zM12.973 8.5H8.25l-2.834 3.779A4.998 4.998 0 0 0 12.973 8.5zm0-1a4.998 4.998 0 0 0-7.557-3.779l2.834 3.78h4.723zM5.048 3.967c-.03.021-.058.043-.087.065l.087-.065zm-.431.355A4.984 4.984 0 0 0 3.002 8c0 1.455.622 2.765 1.615 3.678L7.375 8 4.617 4.322zm.344 7.646.087.065-.087-.065z"/>
+        </symbol>
+        <symbol id="graph-up" viewBox="0 0 16 16">
+            <path fill-rule="evenodd" d="M0 0h1v15h15v1H0V0Zm14.817 3.113a.5.5 0 0 1 .07.704l-4.5 5.5a.5.5 0 0 1-.74.037L7.06 6.767l-3.656 5.027a.5.5 0 0 1-.808-.588l4-5.5a.5.5 0 0 1 .758-.06l2.609 2.61 4.15-5.073a.5.5 0 0 1 .704-.07Z"/>
+        </symbol>
+        <symbol id="house-fill" viewBox="0 0 16 16">
+            <path d="M8.707 1.5a1 1 0 0 0-1.414 0L.646 8.146a.5.5 0 0 0 .708.708L8 2.207l6.646 6.647a.5.5 0 0 0 .708-.708L13 5.793V2.5a.5.5 0 0 0-.5-.5h-1a.5.5 0 0 0-.5.5v1.293L8.707 1.5Z"/>
+            <path d="m8 3.293 6 6V13.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5V9.293l6-6Z"/>
+        </symbol>
+        <symbol id="list" viewBox="0 0 16 16">
+            <path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5z"/>
+        </symbol>
+        <symbol id="people" viewBox="0 0 16 16">
+            <path d="M15 14s1 0 1-1-1-4-5-4-5 3-5 4 1 1 1 1h8Zm-7.978-1A.261.261 0 0 1 7 12.996c.001-.264.167-1.03.76-1.72C8.312 10.629 9.282 10 11 10c1.717 0 2.687.63 3.24 1.276.593.69.758 1.457.76 1.72l-.008.002a.274.274 0 0 1-.014.002H7.022ZM11 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm3-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM6.936 9.28a5.88 5.88 0 0 0-1.23-.247A7.35 7.35 0 0 0 5 9c-4 0-5 3-5 4 0 .667.333 1 1 1h4.216A2.238 2.238 0 0 1 5 13c0-1.01.377-2.042 1.09-2.904.243-.294.526-.569.846-.816ZM4.92 10A5.493 5.493 0 0 0 4 13H1c0-.26.164-1.03.76-1.724.545-.636 1.492-1.256 3.16-1.275ZM1.5 5.5a3 3 0 1 1 6 0 3 3 0 0 1-6 0Zm3-2a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/>
+        </symbol>
+        <symbol id="plus-circle" viewBox="0 0 16 16">
+            <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
+            <path d="M8 4a.5.5 0 0 1 .5.5v3h3a.5.5 0 0 1 0 1h-3v3a.5.5 0 0 1-1 0v-3h-3a.5.5 0 0 1 0-1h3v-3A.5.5 0 0 1 8 4z"/>
+        </symbol>
+        <symbol id="puzzle" viewBox="0 0 16 16">
+            <path d="M3.112 3.645A1.5 1.5 0 0 1 4.605 2H7a.5.5 0 0 1 .5.5v.382c0 .696-.497 1.182-.872 1.469a.459.459 0 0 0-.115.118.113.113 0 0 0-.012.025L6.5 4.5v.003l.003.01c.004.01.014.028.036.053a.86.86 0 0 0 .27.194C7.09 4.9 7.51 5 8 5c.492 0 .912-.1 1.19-.24a.86.86 0 0 0 .271-.194.213.213 0 0 0 .039-.063v-.009a.112.112 0 0 0-.012-.025.459.459 0 0 0-.115-.118c-.375-.287-.872-.773-.872-1.469V2.5A.5.5 0 0 1 9 2h2.395a1.5 1.5 0 0 1 1.493 1.645L12.645 6.5h.237c.195 0 .42-.147.675-.48.21-.274.528-.52.943-.52.568 0 .947.447 1.154.862C15.877 6.807 16 7.387 16 8s-.123 1.193-.346 1.638c-.207.415-.586.862-1.154.862-.415 0-.733-.246-.943-.52-.255-.333-.48-.48-.675-.48h-.237l.243 2.855A1.5 1.5 0 0 1 11.395 14H9a.5.5 0 0 1-.5-.5v-.382c0-.696.497-1.182.872-1.469a.459.459 0 0 0 .115-.118.113.113 0 0 0 .012-.025L9.5 11.5v-.003a.214.214 0 0 0-.039-.064.859.859 0 0 0-.27-.193C8.91 11.1 8.49 11 8 11c-.491 0-.912.1-1.19.24a.859.859 0 0 0-.271.194.214.214 0 0 0-.039.063v.003l.001.006a.113.113 0 0 0 .012.025c.016.027.05.068.115.118.375.287.872.773.872 1.469v.382a.5.5 0 0 1-.5.5H4.605a1.5 1.5 0 0 1-1.493-1.645L3.356 9.5h-.238c-.195 0-.42.147-.675.48-.21.274-.528.52-.943.52-.568 0-.947-.447-1.154-.862C.123 9.193 0 8.613 0 8s.123-1.193.346-1.638C.553 5.947.932 5.5 1.5 5.5c.415 0 .733.246.943.52.255.333.48.48.675.48h.238l-.244-2.855zM4.605 3a.5.5 0 0 0-.498.55l.001.007.29 3.4A.5.5 0 0 0 3.9 7.5h-.782c-.696 0-1.182-.497-1.469-.872a.459.459 0 0 0-.118-.115.112.112 0 0 0-.025-.012L1.5 6.5h-.003a.213.213 0 0 0-.064.039.86.86 0 0 0-.193.27C1.1 7.09 1 7.51 1 8c0 .491.1.912.24 1.19.07.14.14.225.194.271a.213.213 0 0 0 .063.039H1.5l.006-.001a.112.112 0 0 0 .025-.012.459.459 0 0 0 .118-.115c.287-.375.773-.872 1.469-.872H3.9a.5.5 0 0 1 .498.542l-.29 3.408a.5.5 0 0 0 .497.55h1.878c-.048-.166-.195-.352-.463-.557-.274-.21-.52-.528-.52-.943 0-.568.447-.947.862-1.154C6.807 10.123 7.387 10 8 10s1.193.123 1.638.346c.415.207.862.586.862 1.154 0 .415-.246.733-.52.943-.268.205-.415.39-.463.557h1.878a.5.5 0 0 0 .498-.55l-.001-.007-.29-3.4A.5.5 0 0 1 12.1 8.5h.782c.696 0 1.182.497 1.469.872.05.065.091.099.118.115.013.008.021.01.025.012a.02.02 0 0 0 .006.001h.003a.214.214 0 0 0 .064-.039.86.86 0 0 0 .193-.27c.14-.28.24-.7.24-1.191 0-.492-.1-.912-.24-1.19a.86.86 0 0 0-.194-.271.215.215 0 0 0-.063-.039H14.5l-.006.001a.113.113 0 0 0-.025.012.459.459 0 0 0-.118.115c-.287.375-.773.872-1.469.872H12.1a.5.5 0 0 1-.498-.543l.29-3.407a.5.5 0 0 0-.497-.55H9.517c.048.166.195.352.463.557.274.21.52.528.52.943 0 .568-.447.947-.862 1.154C9.193 5.877 8.613 6 8 6s-1.193-.123-1.638-.346C5.947 5.447 5.5 5.068 5.5 4.5c0-.415.246-.733.52-.943.268-.205.415-.39.463-.557H4.605z"/>
+        </symbol>
+        <symbol id="search" viewBox="0 0 16 16">
+            <path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001c.03.04.062.078.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1.007 1.007 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z"/>
+        </symbol>
+    </svg>
+
+
+    <!-- Mobile top app bar (phones only; opens the sidebar as an off-canvas) -->
+    <header class="mobile-topbar d-lg-none">
+        <button class="topbar-btn" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu" aria-controls="sidebarMenu" aria-label="Open menu">
+            <i class="ri-menu-line"></i>
+        </button>
+        <a href="{{ url_for('main.dashboard') }}" class="topbar-brand d-flex align-items-center gap-2">
+            <img src="{{ url_for('static', filename='img/sn15-logo-transparent.png') }}" alt="" style="height:30px;width:30px;object-fit:contain;border-radius:50%;background:#fff;flex-shrink:0;">
+            <span class="text-truncate">{% if is_store_manager() and session.get('active_location_name') %}{{ session.get('active_location_name') }}{% else %}Sip &amp; Snack{% endif %}</span>
+        </a>
+        <a href="{{ url_for('auth.logout') }}" class="topbar-btn" aria-label="Logout">
+            <i class="ri-logout-box-line"></i>
+        </a>
+    </header>
+
+    <div class="app-shell">
+        <div class="sidebar border border-right p-0 bg-body-tertiary">
+            <div class="offcanvas-lg offcanvas-start bg-body-tertiary" tabindex="-1" id="sidebarMenu" aria-labelledby="sidebarMenuLabel">
+                <div class="offcanvas-body d-lg-flex flex-column p-0 overflow-y-auto" style="padding-bottom: 80px;">
+
+                    <!-- Sidebar Header with Logo -->
+                    <div class="sidebar-header">
+                        <a href="{{ url_for('main.dashboard') }}" class="sidebar-logo-link" title="Go to Dashboard">
+                            <span class="sidebar-logo-mark">
+                                <img src="{{ url_for('static', filename='img/sn15-logo-transparent.png') }}" alt="Sip & Snack Portal Logo">
+                            </span>
+                            <span class="sidebar-logo-text">
+                                <span class="brand-title">Sip &amp; Snack</span>
+                            </span>
+                        </a>
+                    </div>
+
+                    <ul class="nav flex-column">
+                        {% if not is_store_manager() %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint == 'main.dashboard' %} active{% endif %}" href="{{ url_for('main.dashboard') }}">
+                                <i class="ri-dashboard-line icon"></i>
+                                <span class="nav-link-label">Dashboard</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if is_store_manager() %}
+                        <li class="nav-item">
+                            {% if is_location_locked() %}
+                            <div class="nav-link d-flex align-items-center gap-2">
+                                <i class="ri-store-2-line icon text-primary"></i>
+                                <span class="nav-link-label">
+                                    <span class="d-block fw-semibold" style="line-height:1.15;">{{ session.get('active_location_name') or 'Your store' }}</span>
+                                    <small class="text-muted">Your store</small>
+                                </span>
+                            </div>
+                            {% else %}
+                            <a class="nav-link d-flex align-items-center gap-2" href="{{ url_for('main.select_location') }}" title="Switch store">
+                                <i class="ri-store-2-line icon text-primary"></i>
+                                <span class="nav-link-label">
+                                    <span class="d-block fw-semibold" style="line-height:1.15;">{{ session.get('active_location_name') or 'Select store' }}</span>
+                                    <small class="text-muted">Tap to switch</small>
+                                </span>
+                            </a>
+                            {% endif %}
+                        </li>
+                        {% endif %}
+                        {% if has_perm('master_menu.view') %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('master_menu') %} active{% endif %}" href="{{ url_for('master_menu.index') }}">
+                                <i class="ri-restaurant-2-line icon"></i>
+                                <span class="nav-link-label">Master Menu</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('locations.view') %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('locations') %} active{% endif %}" href="{{ url_for('locations.index') }}">
+                                <i class="ri-map-pin-line icon"></i>
+                                <span class="nav-link-label">Locations</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('location_menu.view') %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('location_menu') %} active{% endif %}" href="{{ url_for('location_menu.index') }}">
+                                <i class="ri-store-2-line icon"></i>
+                                <span class="nav-link-label">Location Menu</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('orders.create') %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint == 'orders.new_order' %} active{% endif %}" href="{{ url_for('orders.new_order') }}">
+                                <i class="ri-restaurant-2-line icon"></i>
+                                <span class="nav-link-label">Menu</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('orders.view') %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('orders') and request.endpoint != 'orders.new_order' %} active{% endif %}" href="{{ url_for('orders.index') }}">
+                                <i class="ri-bar-chart-line icon"></i>
+                                <span class="nav-link-label">Orders</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('machines.view') %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('machines') %} active{% endif %}" href="{{ url_for('machines.dashboard') }}">
+                                <i class="ri-cpu-line icon"></i>
+                                <span class="nav-link-label">Machines</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('staff.view') %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('staff') %} active{% endif %}" href="{{ url_for('staff.index') }}">
+                                <i class="ri-team-line icon"></i>
+                                <span class="nav-link-label">Staff</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('payroll.view') %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('payroll') %} active{% endif %}" href="{{ url_for('payroll.index') }}">
+                                <i class="ri-calendar-check-line icon"></i>
+                                <span class="nav-link-label">Payroll</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('users.view') %}
+                        <li class="nav-item">
+                            <div class="d-flex align-items-center gap-2{% if request.endpoint and (request.endpoint.startswith('users') or request.endpoint.startswith('departments') or request.endpoint.startswith('positions')) %} bg-nav-active{% endif %}">
+                                <a class="nav-link flex-grow-1 d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('users') and not (request.endpoint.startswith('users.position_permissions') or request.endpoint.startswith('users.department_permissions') or request.endpoint.startswith('users.audit_logs') or request.endpoint.startswith('users.add')) %} active{% endif %}"
+                                   href="{{ url_for('users.index') }}">
+                                    <i class="ri-user-settings-line icon"></i>
+                                    <span class="nav-link-label">Users & Access</span>
+                                </a>
+                                <button class="btn btn-link p-0 ms-auto" type="button" data-bs-toggle="collapse"
+                                        data-bs-target="#nav-users" aria-expanded="{{ 'true' if request.endpoint and (request.endpoint.startswith('users') or request.endpoint.startswith('departments') or request.endpoint.startswith('positions')) else 'false' }}"
+                                        aria-controls="nav-users" title="Toggle">
+                                    <i class="ri-arrow-down-s-line icon"></i>
+                                </button>
+                            </div>
+                            <div id="nav-users" class="collapse{% if request.endpoint and (request.endpoint.startswith('users') or request.endpoint.startswith('departments') or request.endpoint.startswith('positions')) %} show{% endif %}">
+                            <ul class="nav flex-column ms-3">
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('users') and not (request.endpoint.startswith('users.position_permissions') or request.endpoint.startswith('users.department_permissions') or request.endpoint.startswith('users.audit_logs') or request.endpoint.startswith('users.add')) %} active{% endif %}" href="{{ url_for('users.index') }}">
+                                        <i class="ri-group-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Users</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint == 'users.add' %} active{% endif %}" href="{{ url_for('users.add') }}">
+                                        <i class="ri-user-add-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Add User</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('departments') %} active{% endif %}" href="{{ url_for('departments.index') }}">
+                                        <i class="ri-building-2-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Departments</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('positions') %} active{% endif %}" href="{{ url_for('positions.index') }}">
+                                        <i class="ri-briefcase-3-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Positions</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('users.position_permissions') %} active{% endif %}" href="{{ url_for('users.position_permissions') }}">
+                                        <i class="ri-sliders-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Position Permissions</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('users.department_permissions') %} active{% endif %}" href="{{ url_for('users.department_permissions') }}">
+                                        <i class="ri-shield-check-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Department Permissions</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('users.audit_logs') %} active{% endif %}" href="{{ url_for('users.audit_logs') }}">
+                                        <i class="ri-file-list-3-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Audit Logs</span>
+                                    </a>
+                                </li>
+                            </ul>
+                            </div>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('inventory.view') %}
+                        <li class="nav-item">
+                            <div class="d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('inventory') and request.endpoint != 'inventory.analytics' %} bg-nav-active{% endif %}">
+                                <a class="nav-link flex-grow-1 d-flex align-items-center gap-2{% if request.endpoint and request.endpoint.startswith('inventory') and not request.endpoint.startswith('inventory.suppliers') and request.endpoint != 'inventory.analytics' %} active{% endif %}"
+                                   href="{{ url_for('inventory.location_inventory') }}">
+                                    <i class="ri-archive-line icon"></i>
+                                    <span class="nav-link-label">Inventory</span>
+                                </a>
+                                <button class="btn btn-link p-0 ms-auto" type="button" data-bs-toggle="collapse"
+                                        data-bs-target="#nav-inventory" aria-expanded="{{ 'true' if request.endpoint and request.endpoint.startswith('inventory') and request.endpoint != 'inventory.analytics' else 'false' }}"
+                                        aria-controls="nav-inventory" title="Toggle">
+                                    <i class="ri-arrow-down-s-line icon"></i>
+                                </button>
+                            </div>
+                            <div id="nav-inventory" class="collapse{% if request.endpoint and request.endpoint.startswith('inventory') and request.endpoint != 'inventory.analytics' %} show{% endif %}">
+                            <ul class="nav flex-column ms-3">
+                                {% if not is_store_manager() %}
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('inventory.groceries') %} active{% endif %}" href="{{ url_for('inventory.groceries') }}">
+                                        <i class="ri-shopping-basket-2-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Add Groceries</span>
+                                    </a>
+                                </li>
+                                {% endif %}
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('inventory.location_inventory') %} active{% endif %}" href="{{ url_for('inventory.location_inventory') }}">
+                                        <i class="ri-store-2-line icon icon-sm"></i>
+                                        <span class="nav-link-label">{% if is_store_manager() %}My Stock{% else %}Stock &amp; Leftover{% endif %}</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint and request.endpoint.startswith('inventory.daily_usage') %} active{% endif %}" href="{{ url_for('inventory.daily_usage') }}">
+                                        <i class="ri-time-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Record Usage</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link{% if request.endpoint == 'inventory.purchases' %} active{% endif %}" href="{{ url_for('inventory.purchases') }}">
+                                        <i class="ri-bill-line icon icon-sm"></i>
+                                        <span class="nav-link-label">Purchases</span>
+                                    </a>
+                                </li>
+                            </ul>
+                            </div>
+                        </li>
+                        {% endif %}
+                        {% if has_perm('inventory.view') and not is_store_manager() %}
+                        <li class="nav-item">
+                            <a class="nav-link d-flex align-items-center gap-2{% if request.endpoint == 'inventory.analytics' %} active{% endif %}" href="{{ url_for('inventory.analytics') }}">
+                                <i class="ri-line-chart-line icon"></i>
+                                <span class="nav-link-label">Analytics</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                    </ul>
+
+                    <!-- User Profile Section - Fixed at bottom left of viewport -->
+                    <div class="p-2 border-top" style="background-color: #f0f0f0; position: fixed; bottom: 0; left: 0; width: 220px; z-index: 1000;" id="user-section">
+                        <div class="d-flex align-items-center">
+                            {% if session.user_picture %}
+                                <img src="{{ session.user_picture }}" alt="Profile" class="rounded-circle me-2" width="32" height="32" style="object-fit: cover;">
+                            {% else %}
+                                <i class="ri-user-3-line icon" style="font-size: 24px; color: #666;"></i>
+                            {% endif %}
+                            <div class="flex-grow-1">
+                                <div class="fw-bold text-dark" style="font-size: 1rem;">
+                                    {{ session.user_name or 'User' }}
+                                </div>
+                            </div>
+                            <a href="{{ url_for('auth.logout') }}" class="text-danger text-decoration-none d-flex align-items-center" title="Logout">
+                                <i class="ri-logout-box-line icon" style="font-size: 18px; line-height: 1;"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <main class="px-3 px-lg-4 text-left" style="padding-bottom: 100px; margin-left: 0;">
+                {% with messages = get_flashed_messages(with_categories=true) %}
+                    {% if messages %}
+                        {% for category, message in messages %}
+                            <div class="alert alert-{{ 'danger' if category == 'error' else category }} alert-dismissible fade show mt-3" role="alert">
+                                {{ message }}
+                                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                            </div>
+                        {% endfor %}
+                    {% endif %}
+                {% endwith %}
+
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <!-- Mobile bottom navigation (phones only) — primary store-manager actions -->
+    <nav class="mobile-bottomnav d-lg-none" aria-label="Primary">
+        <a href="{{ url_for('main.dashboard') }}" class="{% if request.endpoint == 'main.dashboard' %}active{% endif %}">
+            <i class="ri-home-5-line"></i><span>Home</span>
+        </a>
+        {% if has_perm('inventory.view') %}
+        <a href="{{ url_for('inventory.location_inventory') }}" class="{% if request.endpoint and request.endpoint.startswith('inventory') and request.endpoint != 'inventory.analytics' %}active{% endif %}">
+            <i class="ri-archive-line"></i><span>Inventory</span>
+        </a>
+        {% endif %}
+        {% if has_perm('orders.create') %}
+        <a href="{{ url_for('orders.new_order') }}" class="bn-primary{% if request.endpoint == 'orders.new_order' %} active{% endif %}">
+            <i class="ri-restaurant-2-line"></i><span>Menu</span>
+        </a>
+        {% endif %}
+        {% if has_perm('orders.view') %}
+        <a href="{{ url_for('orders.index') }}" class="{% if request.endpoint and request.endpoint.startswith('orders') and request.endpoint != 'orders.new_order' %}active{% endif %}">
+            <i class="ri-bill-line"></i><span>Orders</span>
+        </a>
+        {% endif %}
+        <button type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu" aria-controls="sidebarMenu">
+            <i class="ri-menu-line"></i><span>More</span>
+        </button>
+    </nav>
+
+    <!-- Bootstrap JS -->
+    <script src="{{ url_for('static', filename='js/bootstrap.bundle.min.js') }}"></script>
+
+    <script>
+        // Handle collapse icon rotation for sidebar navigation
+        document.addEventListener('DOMContentLoaded', function() {
+            // Find all collapse buttons in the sidebar
+            const collapseButtons = document.querySelectorAll('.sidebar .btn-link[data-bs-toggle="collapse"]');
+            
+            collapseButtons.forEach(function(button) {
+                const targetId = button.getAttribute('data-bs-target');
+                const collapseElement = document.querySelector(targetId);
+                const icon = button.querySelector('.icon');
+                
+                if (!collapseElement || !icon) return;
+                
+                // Function to update icon rotation based on expanded state
+                function updateIconRotation() {
+                    const isExpanded = collapseElement.classList.contains('show');
+                    if (isExpanded) {
+                        icon.style.transform = 'rotate(180deg)';
+                        icon.style.visibility = 'visible';
+                        icon.style.display = 'block';
+                    } else {
+                        icon.style.transform = 'rotate(0deg)';
+                        icon.style.visibility = 'visible';
+                        icon.style.display = 'block';
+                    }
+                }
+                
+                // Listen for collapse events
+                collapseElement.addEventListener('shown.bs.collapse', function() {
+                    button.setAttribute('aria-expanded', 'true');
+                    updateIconRotation();
+                });
+                
+                collapseElement.addEventListener('hidden.bs.collapse', function() {
+                    button.setAttribute('aria-expanded', 'false');
+                    updateIconRotation();
+                });
+                
+                // Set initial state
+                updateIconRotation();
+            });
+        });
+    </script>
+
+    <script>
+        // Shared toast helper — one consistent, auto-dismissing notification
+        // style for AJAX feedback across every page, instead of each page
+        // rolling its own (or falling back to a blocking native alert()).
+        window.showToast = function (type, message) {
+            var div = document.createElement('div');
+            div.className = 'alert alert-' + type + ' alert-dismissible fade show position-fixed';
+            div.style.cssText = 'top: 20px; right: 20px; z-index: 9999; min-width: 300px; max-width: 90vw;';
+            div.innerHTML = message + '<button type="button" class="btn-close" data-bs-dismiss="alert"></button>';
+            document.body.appendChild(div);
+            setTimeout(function () {
+                if (div.parentNode) div.remove();
+            }, 5000);
+        };
+
+        // Server-rendered flash messages: auto-dismiss the low-stakes ones
+        // (success/info) after a few seconds, same as the toast helper above.
+        // Errors/warnings stay put until the user closes them — those often
+        // need to be read and acted on, not just glanced at.
+        document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('main .alert-success, main .alert-info').forEach(function (el) {
+                setTimeout(function () {
+                    var alert = bootstrap.Alert.getOrCreateInstance(el);
+                    alert.close();
+                }, 6000);
+            });
+        });
+    </script>
+
+    <!-- Global offline indicator -->
+    <div id="offline-banner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:5000;background:#b5450f;color:#fff;text-align:center;padding:.45rem .5rem;font-size:.9rem;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.2);">
+        <i class="ri-wifi-off-line"></i> You're offline — changes may not save. Reconnect to continue.
+    </div>
+    <script>
+        (function () {
+            var b = document.getElementById('offline-banner');
+            function upd() { if (b) b.style.display = navigator.onLine ? 'none' : 'block'; }
+            window.addEventListener('online', upd);
+            window.addEventListener('offline', upd);
+            upd();
+        })();
+    </script>
+
+    <!-- Orders placed during an outage wait here and sync automatically -->
+    <div id="pending-orders-ind" style="display:none;position:fixed;bottom:74px;left:50%;transform:translateX(-50%);z-index:4500;background:#b5872a;color:#fff;padding:.4rem 1rem;border-radius:20px;font-size:.85rem;font-weight:600;box-shadow:0 3px 10px rgba(0,0,0,.3);"></div>
+    <script>
+    // Global offline order queue: orders that fail to send (no connection) are
+    // stored locally and auto-sent when the connection returns. A client-side
+    // idempotency id (sent with each order) means a re-send can never duplicate.
+    window.SnsOrderQueue = (function () {
+        var KEY = 'sns_order_queue';
+        var URL = '{{ url_for("orders.api_create_order") }}';
+        function read() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
+        function write(a) { try { localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) {} updateBadge(); }
+        function enqueue(payload) { var a = read(); a.push(payload); write(a); }
+        function count() { return read().length; }
+        function updateBadge() {
+            var el = document.getElementById('pending-orders-ind'); if (!el) return;
+            var n = read().length;
+            el.style.display = n ? 'block' : 'none';
+            el.textContent = '⏳ ' + n + ' order' + (n === 1 ? '' : 's') + ' waiting to sync';
+        }
+        var busy = false;
+        function flush() {
+            if (busy || !navigator.onLine) return;
+            var a = read(); if (!a.length) return;
+            busy = true;
+            var payload = a[0];
+            fetch(URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(payload) })
+                .then(function (r) { return r.json().catch(function () { return {}; }); })
+                .then(function (data) {
+                    // The server RESPONDED (success, or a definitive rejection a
+                    // retry won't fix) -> drop from the queue. The idempotency id
+                    // means an already-saved order just comes back as a duplicate.
+                    var b = read(); b.shift(); write(b);
+                    busy = false;
+                    if (read().length) setTimeout(flush, 300);
+                })
+                .catch(function () { busy = false; });   // network failure -> keep, retry later
+        }
+        window.addEventListener('online', flush);
+        document.addEventListener('DOMContentLoaded', function () { updateBadge(); flush(); });
+        setInterval(flush, 20000);
+        return { enqueue: enqueue, flush: flush, count: count };
+    })();
+    </script>
+
+    {% block extra_js %}{% endblock %}
+</body>
+</html>

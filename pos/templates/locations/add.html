@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+
+{% block title %}Add Location - Sip & Snack Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <h1 class="h2" id="add-location-heading" data-testid="add-location-heading">Add Location</h1>
+    <div class="btn-toolbar mb-2 mb-md-0">
+        <a href="{{ url_for('locations.index') }}" class="btn btn-secondary" data-testid="back-to-locations-link">
+            <i class="ri-arrow-right-s-line icon me-2" aria-hidden="true"></i>
+            Back to Locations
+        </a>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-body">
+                <form method="POST" data-testid="add-location-form" role="form" aria-labelledby="add-location-heading">
+                    <div class="mb-3">
+                        <label for="name" class="form-label" data-testid="location-name-label">Location Name *</label>
+                        <input type="text" class="form-control" id="name" name="name" data-testid="location-name-input"
+                               required onblur="checkLocationName()" aria-describedby="name-feedback name-help">
+                        <div id="name-feedback" class="invalid-feedback" data-testid="name-feedback"></div>
+                        <div class="form-text" id="name-help" data-testid="name-help">e.g., Downtown Branch, Mall Location</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="address" class="form-label" data-testid="address-label">Address</label>
+                        <textarea class="form-control" id="address" name="address" data-testid="address-textarea" rows="3"></textarea>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-4 mb-3">
+                            <label for="city" class="form-label" data-testid="city-label">City</label>
+                            <input type="text" class="form-control" id="city" name="city" data-testid="city-input">
+                        </div>
+
+                        <div class="col-md-4 mb-3">
+                            <label for="state" class="form-label" data-testid="state-label">State</label>
+                            <input type="text" class="form-control" id="state" name="state" data-testid="state-input">
+                        </div>
+
+                        <div class="col-md-4 mb-3">
+                            <label for="zip_code" class="form-label" data-testid="zip-code-label">ZIP Code</label>
+                            <input type="text" class="form-control" id="zip_code" name="zip_code" data-testid="zip-code-input">
+                        </div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="phone" class="form-label" data-testid="phone-label">Phone</label>
+                            <input type="tel" class="form-control" id="phone" name="phone" data-testid="phone-input">
+                        </div>
+
+                        <div class="col-md-6 mb-3">
+                            <label for="email" class="form-label" data-testid="email-label">Email</label>
+                            <input type="email" class="form-control" id="email" name="email" data-testid="email-input">
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary" data-testid="add-location-submit">
+                            <i class="ri-add-line icon me-2" aria-hidden="true"></i>
+                            Add Location
+                        </button>
+                        <a href="{{ url_for('locations.index') }}" class="btn btn-secondary" data-testid="add-location-cancel">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">
+                <h6 class="card-title mb-0">Tips</h6>
+            </div>
+            <div class="card-body">
+                <ul class="list-unstyled">
+                    <li class="mb-2">
+<i class="ri-information-line icon text-primary me-2"></i>
+                        Use descriptive names for easy identification
+                    </li>
+                    <li class="mb-2">
+<i class="ri-information-line icon text-primary me-2"></i>
+                        Include complete address for delivery services
+                    </li>
+                    <li class="mb-2">
+<i class="ri-information-line icon text-primary me-2"></i>
+                        Contact information helps with order coordination
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+async function checkLocationName() {
+    const nameInput = document.getElementById('name');
+    const feedback = document.getElementById('name-feedback');
+    const name = nameInput.value.trim();
+
+    if (!name) return;
+
+    try {
+        const response = await fetch('/locations/check-name', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ name: name })
+        });
+
+        const data = await response.json();
+
+        if (data.exists) {
+            nameInput.classList.add('is-invalid');
+            nameInput.classList.remove('is-valid');
+            feedback.textContent = 'A location with this name already exists.';
+        } else {
+            nameInput.classList.remove('is-invalid');
+            nameInput.classList.add('is-valid');
+            feedback.textContent = '';
+        }
+    } catch (error) {
+        console.error('Error checking location name:', error);
+    }
+}
+</script>
+{% endblock %}

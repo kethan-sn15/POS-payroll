@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Location Menu Management - Sip & Snack Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <h1 class="h2">Location Menu Management</h1>
+</div>
+
+<div class="card">
+    <div class="card-body">
+        {% if locations %}
+        <p class="text-muted">Select a location to manage its menu items:</p>
+        <div class="row">
+            {% for location in locations %}
+            <div class="col-md-4 mb-3">
+                <div class="card h-100">
+                    <div class="card-body d-flex flex-column">
+                        <h5 class="card-title">{{ location.name }}</h5>
+                        <p class="card-text text-muted">
+                            {{ location.city }}{% if location.state %}, {{ location.state }}{% endif %}
+                        </p>
+                        <div class="mt-auto">
+                            <div class="d-grid gap-2">
+                                <a href="{{ url_for('location_menu.place_order', location_id=location.id) }}" class="btn btn-success">
+<i class="ri-restaurant-2-line icon me-2"></i>
+                                    Place Order
+                                </a>
+                                <a href="{{ url_for('location_menu.manage', location_id=location.id) }}" class="btn btn-outline-primary">
+<i class="ri-settings-3-line icon me-2"></i>
+                                    Manage Menu
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-center py-5">
+<i class="ri-map-pin-line icon text-muted mb-3" style="font-size: 48px;"></i>
+            <h5 class="text-muted">No locations found</h5>
+            <p class="text-muted">Add locations first before managing their menus.</p>
+            <a href="{{ url_for('locations.add') }}" class="btn btn-primary">
+<i class="ri-add-line icon me-2"></i>
+                Add Location
+            </a>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

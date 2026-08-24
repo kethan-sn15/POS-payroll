@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+
+{% block title %}Add Staff Member - Sip & Snack Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <div>
+        <h1 class="h2">Add Staff Member</h1>
+        <nav aria-label="breadcrumb">
+            <ol class="breadcrumb">
+                <li class="breadcrumb-item"><a href="{{ url_for('staff.index') }}">Staff Management</a></li>
+                <li class="breadcrumb-item active">Add Staff Member</li>
+            </ol>
+        </nav>
+    </div>
+    <div class="btn-toolbar mb-2 mb-md-0">
+        <a href="{{ url_for('staff.index') }}" class="btn btn-secondary">
+            <i class="ri-arrow-left-line icon me-2"></i>
+            Back to Staff
+        </a>
+    </div>
+</div>
+
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="card-title mb-0">Staff Information</h5>
+            </div>
+            <div class="card-body">
+                <form method="POST" id="staffForm">
+                    <!-- Basic Information -->
+                    <div class="row mb-3">
+                        <div class="col-md-4">
+                            <label for="employee_id" class="form-label">Employee ID</label>
+                            <input type="text" class="form-control" id="employee_id" placeholder="Auto-generated on save" disabled>
+                            <div class="form-text">Assigned automatically (e.g. EMP01).</div>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="first_name" class="form-label">First Name <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control" id="first_name" name="first_name" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="last_name" class="form-label">Last Name <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control" id="last_name" name="last_name" required>
+                        </div>
+                    </div>
+
+                    <!-- Personal Information -->
+                    <div class="row mb-3">
+                        <div class="col-md-5">
+                            <label for="phone" class="form-label">Phone</label>
+                            <input type="tel" class="form-control" id="phone" name="phone">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="gender" class="form-label">Gender</label>
+                            <select class="form-select" id="gender" name="gender">
+                                <option value="">Prefer not to say</option>
+                                <option value="female">Female</option>
+                                <option value="male">Male</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="location_id" class="form-label">Location</label>
+                            <select class="form-select" id="location_id" name="location_id" {% if is_scoped() %}disabled{% endif %}>
+                                <option value="">Select Location</option>
+                                {% for location in locations %}
+                                <option value="{{ location.id }}" {% if is_scoped() and location.id|string == scoped_location_id() %}selected{% endif %}>{{ location.name }}</option>
+                                {% endfor %}
+                            </select>
+                            {% if is_scoped() %}
+                            <input type="hidden" name="location_id" value="{{ scoped_location_id() }}">
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <!-- Job Information -->
+                    <div class="row mb-3">
+                        <div class="col-md-4">
+                            <label for="position_id" class="form-label">Position <span class="text-danger">*</span></label>
+                            <select class="form-select" id="position_id" name="position_id" required>
+                                <option value="">Select Position</option>
+                                {% for position in positions %}
+                                <option value="{{ position.id }}">{{ position.title }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="department_id" class="form-label">Department</label>
+                            <select class="form-select" id="department_id" name="department_id">
+                                <option value="">Select Department</option>
+                                {% for department in departments %}
+                                <option value="{{ department.id }}">{{ department.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="manager_id" class="form-label">Reports To</label>
+                            <select class="form-select" id="manager_id" name="manager_id">
+                                <option value="">No manager</option>
+                                {% for manager in managers %}
+                                <option value="{{ manager.id }}">{{ manager.name }}{% if manager.title %} — {{ manager.title }}{% endif %}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Bank & Payroll Details -->
+                    <div class="row mb-3">
+                        <div class="col-md-4">
+                            <label for="bank_account_number" class="form-label">Bank Account Number</label>
+                            <input type="text" class="form-control" id="bank_account_number" name="bank_account_number" pattern="[0-9]{5,20}">
+                            <div class="invalid-feedback">Bank Account Number must be 5-20 digits.</div>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="ifsc_code" class="form-label">IFSC Code</label>
+                            <input type="text" class="form-control text-uppercase" id="ifsc_code" name="ifsc_code" pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" placeholder="e.g. SBIN0005814">
+                            <div class="invalid-feedback">Please enter a valid IFSC code.</div>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="monthly_salary" class="form-label">Monthly Salary</label>
+                            <div class="input-group">
+                                <span class="input-group-text">₹</span>
+                                <input type="number" class="form-control" id="monthly_salary" name="monthly_salary" step="0.01" min="0">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row mb-3">
+                        <div class="col-md-6">
+                            <label for="per_day_salary" class="form-label">Daily Salary Reference</label>
+                            <div class="input-group">
+                                <span class="input-group-text">₹</span>
+                                <input type="text" class="form-control" id="per_day_salary" value="0.00" readonly>
+                            </div>
+                            <div class="form-text" id="dailySalaryHelp">Monthly salary ÷ 30 days.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label d-block">Days in Month</label>
+                            <div class="btn-group" role="group" aria-label="Days in month for daily salary reference">
+                                <button type="button" class="btn btn-outline-primary active" data-salary-days="30" aria-pressed="true">30 days</button>
+                                <button type="button" class="btn btn-outline-primary" data-salary-days="31" aria-pressed="false">31 days</button>
+                            </div>
+                            <div class="form-text">Reference only; monthly salary remains unchanged.</div>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+<!-- Address Information -->
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card mb-3">
+            <div class="card-header">
+                <h6 class="card-title mb-0">Address Information</h6>
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <label for="address" class="form-label">Street Address</label>
+                    <textarea class="form-control" id="address" name="address" rows="2" form="staffForm"></textarea>
+                </div>
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label for="city" class="form-label">City</label>
+                        <input type="text" class="form-control" id="city" name="city" form="staffForm">
+                    </div>
+                    <div class="col-md-3 mb-3">
+                        <label for="state" class="form-label">State</label>
+                        <input type="text" class="form-control" id="state" name="state" form="staffForm">
+                    </div>
+                    <div class="col-md-3 mb-3">
+                        <label for="zip_code" class="form-label">ZIP</label>
+                        <input type="text" class="form-control" id="zip_code" name="zip_code" form="staffForm">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Notes -->
+        <div class="card">
+            <div class="card-header">
+                <h6 class="card-title mb-0">Additional Notes</h6>
+            </div>
+            <div class="card-body">
+                <textarea class="form-control" id="notes" name="notes" rows="4" form="staffForm" placeholder="Any additional notes about this staff member..."></textarea>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Action Buttons -->
+<div class="row mt-4">
+    <div class="col-12">
+        <div class="d-flex justify-content-end gap-2">
+            <a href="{{ url_for('staff.index') }}" class="btn btn-secondary">
+                <i class="ri-close-circle-line icon me-2"></i>
+                Cancel
+            </a>
+            <button type="submit" form="staffForm" class="btn btn-primary">
+                <i class="ri-user-add-line icon me-2"></i>
+                Add Staff Member
+            </button>
+        </div>
+    </div>
+</div>
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const monthlySalaryInput = document.getElementById('monthly_salary');
+    const perDayInput = document.getElementById('per_day_salary');
+    const dailySalaryHelp = document.getElementById('dailySalaryHelp');
+    let salaryDays = 30;
+    function updateDailySalary() {
+        const monthly = parseFloat(monthlySalaryInput.value);
+        const perDay = monthly > 0 ? monthly / salaryDays : 0;
+        perDayInput.value = perDay.toFixed(2);
+        dailySalaryHelp.textContent = 'Monthly salary ÷ ' + salaryDays + ' days.';
+    }
+    monthlySalaryInput.addEventListener('input', updateDailySalary);
+    document.querySelectorAll('[data-salary-days]').forEach(function(button) {
+        button.addEventListener('click', function() {
+            salaryDays = Number(button.dataset.salaryDays);
+            document.querySelectorAll('[data-salary-days]').forEach(function(item) {
+                const selected = item === button;
+                item.classList.toggle('active', selected);
+                item.setAttribute('aria-pressed', selected ? 'true' : 'false');
+            });
+            updateDailySalary();
+        });
+    });
+
+    // Form validation
+    document.getElementById('staffForm').addEventListener('submit', function(e) {
+        if (!this.checkValidity()) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        this.classList.add('was-validated');
+    });
+});
+</script>
+{% endblock %}
+{% endblock %}

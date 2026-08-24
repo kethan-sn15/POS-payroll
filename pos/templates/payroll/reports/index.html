@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+
+{% block title %}Reports Dashboard{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    {% include 'payroll/_breadcrumb.html' %}
+    <!-- Page Header -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div>
+                <h1 class="h2 mb-0">Reports Dashboard</h1>
+                <p class="text-muted">Comprehensive analytics and reporting for HR operations</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Report Categories -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="card-title mb-0">
+                        <i class="ri-line-chart-line icon me-2"></i>
+                        Available Reports
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <!-- Leave Analytics -->
+                        <div class="col-md-6 mb-4">
+                            <div class="card h-100 border-primary">
+                                <div class="card-body text-center">
+                                    <i class="ri-calendar-close-line icon text-primary" style="font-size: 48px;"></i>
+                                    <h5 class="card-title mt-3">Leave Analytics</h5>
+                                    <p class="card-text text-muted">
+                                        Comprehensive leave usage analysis, approval rates, department comparisons,
+                                        and monthly trends for the last 12 months.
+                                    </p>
+                                    <a href="{{ url_for('payroll.leave_reports') }}" class="btn btn-primary">
+                                        <i class="ri-bar-chart-2-line icon me-2"></i>
+                                        View Leave Reports
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Timesheet Analytics -->
+                        <div class="col-md-6 mb-4">
+                            <div class="card h-100 border-success">
+                                <div class="card-body text-center">
+                                    <i class="ri-time-line icon text-success" style="font-size: 48px;"></i>
+                                    <h5 class="card-title mt-3">Timesheet Analytics</h5>
+                                    <p class="card-text text-muted">
+                                        Productivity tracking, department comparisons, monthly hours analysis,
+                                        and weekly trends for the last 12 weeks.
+                                    </p>
+                                    <a href="{{ url_for('payroll.timesheet_reports') }}" class="btn btn-success">
+                                        <i class="ri-line-chart-line icon me-2"></i>
+                                        View Timesheet Reports
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Stats -->
+    <div class="row mb-4">
+        <div class="col-md-3 mb-3">
+            <div class="card stats-card stats-card-info h-100">
+                <div class="card-body text-center">
+                    <div class="stats-value">2</div>
+                    <div class="stats-title">Report Types</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="card stats-card stats-card-primary h-100">
+                <div class="card-body text-center">
+                    <div class="stats-value">12</div>
+                    <div class="stats-title">Months of Data</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="card stats-card stats-card-warning h-100">
+                <div class="card-body text-center">
+                    <div class="stats-value">12</div>
+                    <div class="stats-title">Weeks of Trends</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="card stats-card stats-card-success h-100">
+                <div class="card-body text-center">
+                    <div class="stats-value">Real-time</div>
+                    <div class="stats-title">Data Updates</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Report Features -->
+    <div class="row">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="card-title mb-0">
+                        <i class="ri-information-line icon me-2"></i>
+                        Report Features
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <h6 class="text-primary">
+                                <i class="ri-calendar-close-line icon me-2"></i>
+                                Leave Analytics Include:
+                            </h6>
+                            <ul class="list-unstyled ms-4">
+                                <li class="mb-2">
+                                    <i class="ri-checkbox-circle-line icon text-success me-1" style="font-size: 16px;"></i>
+                                    Leave usage by type with approval rates
+                                </li>
+                                <li class="mb-2">
+                                    <i class="ri-checkbox-circle-line icon text-success me-1" style="font-size: 16px;"></i>
+                                    Monthly leave trends (12-month view)
+                                </li>
+                                <li class="mb-2">
+                                    <i class="ri-checkbox-circle-line icon text-success me-1" style="font-size: 16px;"></i>
+                                    Department usage comparisons
+                                </li>
+                                <li class="mb-2">
+                                    <i class="ri-checkbox-circle-line icon text-success me-1" style="font-size: 16px;"></i>
+                                    Visual progress bars and efficiency metrics
+                                </li>
+                            </ul>
+                        </div>
+                        <div class="col-md-6">
+                            <h6 class="text-success">
+                                <i class="ri-time-line icon me-2"></i>
+                                Timesheet Analytics Include:
+                            </h6>
+                            <ul class="list-unstyled ms-4">
+                                <li class="mb-2">
+                                    <i class="ri-checkbox-circle-line icon text-success me-1" style="font-size: 16px;"></i>
+                                    Monthly hours trends with productivity metrics
+                                </li>
+                                <li class="mb-2">
+                                    <i class="ri-checkbox-circle-line icon text-success me-1" style="font-size: 16px;"></i>
+                                    Department hours comparisons
+                                </li>
+                                <li class="mb-2">
+                                    <i class="ri-checkbox-circle-line icon text-success me-1" style="font-size: 16px;"></i>
+                                    Weekly hours tracking and trend analysis
+                                </li>
+                                <li class="mb-2">
+                                    <i class="ri-checkbox-circle-line icon text-success me-1" style="font-size: 16px;"></i>
+                                    Active employee counts and efficiency ratios
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

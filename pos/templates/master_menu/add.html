@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+
+{% block title %}Add Menu Item - Sip & Snack Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <h1 class="h2" id="add-menu-item-heading" data-testid="add-menu-item-heading">Add Menu Item</h1>
+    <div class="btn-toolbar mb-2 mb-md-0">
+        <a href="{{ url_for('master_menu.index') }}" class="btn btn-secondary" data-testid="back-to-menu-link">
+            <i class="ri-arrow-right-s-line icon me-2"></i>
+            Back to Menu
+        </a>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-body">
+                <form method="POST" data-testid="add-menu-item-form" role="form" aria-labelledby="add-menu-item-heading">
+                    <div class="mb-3">
+                        <label for="name" class="form-label" data-testid="item-name-label">Item Name *</label>
+                        <input type="text" class="form-control" id="name" name="name" data-testid="item-name-input"
+                               required onblur="checkMenuItemName()" aria-describedby="name-feedback" autocomplete="off">
+                        <div id="name-feedback" class="invalid-feedback" data-testid="name-feedback"></div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="description" class="form-label" data-testid="description-label">Description</label>
+                        <textarea class="form-control" id="description" name="description" data-testid="description-textarea"
+                                  rows="3" autocomplete="off"></textarea>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="category" class="form-label" data-testid="category-label">Category</label>
+                        <select class="form-select" id="category" name="category" data-testid="category-select">
+                            <option value="">Select Category</option>
+                            <option value="Appetizers">Appetizers</option>
+                            <option value="Main Course">Main Course</option>
+                            <option value="Desserts">Desserts</option>
+                            <option value="Beverages">Beverages</option>
+                            <option value="Snacks">Snacks</option>
+                            <option value="Non-Veg">Non-Veg</option>
+                            <option value="Sides">Sides</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="image_file" class="form-label" data-testid="image-file-label">Menu Item Image</label>
+                        <input type="file" class="form-control" id="image_file" name="image_file" data-testid="image-file-input"
+                               accept="image/*" onchange="previewImage(this)" aria-describedby="image-help-text">
+                        <div class="form-text" id="image-help-text" data-testid="image-help-text">
+                            Select an image file to upload (JPEG, PNG, GIF, etc.). Image will be resized and optimized automatically.
+                        </div>
+
+                        <!-- New image preview -->
+                        <div id="new_image_container" class="mt-2" style="display: none;" data-testid="image-preview-container">
+                            <label class="form-label" data-testid="image-preview-label">Image Preview:</label>
+                            <div>
+                                <img id="new_image_preview" src="" alt="Image preview" data-testid="image-preview"
+                                     class="rounded border" style="max-width: 150px; max-height: 150px; object-fit: cover; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                            </div>
+                        </div>
+
+                        <!-- Hidden field to store base64 data -->
+                        <input type="hidden" id="image_data" name="image_data" value="" data-testid="image-data-hidden">
+                    </div>
+
+                    <div class="mb-3 form-check">
+                        <input type="checkbox" class="form-check-input" id="is_active" name="is_active" data-testid="is-active-checkbox" checked>
+                        <label class="form-check-label" for="is_active" data-testid="is-active-label">
+                            Active (available for ordering)
+                        </label>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary" data-testid="add-menu-item-submit">
+                            <i class="ri-add-line icon me-2"></i>
+                            Add Menu Item
+                        </button>
+                        <a href="{{ url_for('master_menu.index') }}" class="btn btn-secondary" data-testid="add-menu-item-cancel">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">
+                <h6 class="card-title mb-0">Tips</h6>
+            </div>
+            <div class="card-body">
+                <ul class="list-unstyled">
+                    <li class="mb-2">
+<i class="ri-information-line icon text-primary me-2"></i>
+                        Use clear, descriptive names
+                    </li>
+                    <li class="mb-2">
+<i class="ri-information-line icon text-primary me-2"></i>
+                        Include preparation time in description if needed
+                    </li>
+                    <li class="mb-2">
+<i class="ri-information-line icon text-primary me-2"></i>
+                        Categorize items for better organization
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+async function checkMenuItemName() {
+    const nameInput = document.getElementById('name');
+    const feedback = document.getElementById('name-feedback');
+    const name = nameInput.value.trim();
+
+    if (!name) return;
+
+    try {
+        const response = await fetch('/master-menu/check-name', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ name: name })
+        });
+
+        const data = await response.json();
+
+        if (data.exists) {
+            nameInput.classList.add('is-invalid');
+            nameInput.classList.remove('is-valid');
+            feedback.textContent = 'A menu item with this name already exists.';
+        } else {
+            nameInput.classList.remove('is-invalid');
+            nameInput.classList.add('is-valid');
+            feedback.textContent = '';
+        }
+    } catch (error) {
+        console.error('Error checking menu item name:', error);
+    }
+}
+
+function previewImage(input) {
+    const file = input.files[0];
+    if (file) {
+        // Validate file type
+        const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
+        if (!allowedTypes.includes(file.type)) {
+            showToast('warning', 'Please select a valid image file (JPEG, PNG, GIF, or WebP).');
+            input.value = '';
+            return;
+        }
+
+        // Validate file size (max 5MB)
+        const maxSize = 5 * 1024 * 1024; // 5MB
+        if (file.size > maxSize) {
+            showToast('warning', 'Image file is too large. Please select an image smaller than 5MB.');
+            input.value = '';
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            // Resize and compress the image
+            resizeImage(e.target.result, 400, 400, 0.8, function(resizedDataUrl) {
+                // Update the hidden field with the resized base64 data
+                document.getElementById('image_data').value = resizedDataUrl;
+
+                // Show the new image preview
+                const newImageContainer = document.getElementById('new_image_container');
+                const newImagePreview = document.getElementById('new_image_preview');
+                newImagePreview.src = resizedDataUrl;
+                newImageContainer.style.display = 'block';
+            });
+        };
+        reader.readAsDataURL(file);
+    }
+}
+
+function resizeImage(dataUrl, maxWidth, maxHeight, quality, callback) {
+    const img = new Image();
+    img.onload = function() {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+
+        // Calculate new dimensions
+        let { width, height } = calculateDimensions(img.width, img.height, maxWidth, maxHeight);
+
+        // Set canvas size
+        canvas.width = width;
+        canvas.height = height;
+
+        // Draw and compress image
+        ctx.drawImage(img, 0, 0, width, height);
+
+        // Convert to base64 with compression
+        const resizedDataUrl = canvas.toDataURL('image/jpeg', quality);
+        callback(resizedDataUrl);
+    };
+    img.src = dataUrl;
+}
+
+function calculateDimensions(originalWidth, originalHeight, maxWidth, maxHeight) {
+    let width = originalWidth;
+    let height = originalHeight;
+
+    // If image is smaller than max dimensions, keep original size
+    if (width <= maxWidth && height <= maxHeight) {
+        return { width, height };
+    }
+
+    // Calculate aspect ratio
+    const aspectRatio = width / height;
+
+    // Resize based on the limiting dimension
+    if (width > height) {
+        // Landscape image
+        if (width > maxWidth) {
+            width = maxWidth;
+            height = width / aspectRatio;
+        }
+    } else {
+        // Portrait image
+        if (height > maxHeight) {
+            height = maxHeight;
+            width = height * aspectRatio;
+        }
+    }
+
+    // Ensure we don't exceed either dimension
+    if (width > maxWidth) {
+        width = maxWidth;
+        height = width / aspectRatio;
+    }
+    if (height > maxHeight) {
+        height = maxHeight;
+        width = height * aspectRatio;
+    }
+
+    return { width: Math.round(width), height: Math.round(height) };
+}
+
+// Form validation
+document.getElementById('image_file').addEventListener('change', function(e) {
+    const file = e.target.files[0];
+    if (file) {
+        // Additional client-side validation
+        const allowedExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
+        const fileName = file.name.toLowerCase();
+        const hasValidExtension = allowedExtensions.some(ext => fileName.endsWith(ext));
+
+        if (!hasValidExtension) {
+            showToast('warning', 'Please select a valid image file.');
+            e.target.value = '';
+            return;
+        }
+    }
+});
+</script>
+{% endblock %}

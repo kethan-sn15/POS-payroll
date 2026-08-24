@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+
+{% block title %}Pay Calendars History - Payroll{% endblock %}
+
+{% block extra_head %}
+<style>
+.status-badge-pending { background: #fde8e8; color: #b42318; font-weight: 700; }
+.status-badge-saved { background: var(--sns-primary-soft); color: var(--sns-primary-dark); font-weight: 700; }
+.history-filter-label { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); margin-bottom: .4rem; }
+.section-header-label { text-align: left; color: var(--sns-muted); font-weight: 700; }
+
+/* Year + Location side by side — same "label above its own control row,
+   both groups on one flex row" pattern as the Attendance page's own filter
+   row (see attendance.html's .attendance-filter-group/-row). flex-wrap
+   lets a group drop to its own line on narrow widths instead of the two
+   groups squeezing or overlapping. */
+.history-filter-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.5rem; }
+.history-filter-group { display: flex; flex-direction: column; min-width: 0; }
+.history-filter-divider { width: 1px; align-self: stretch; background: var(--sns-border); }
+
+/* Page-level heading icon sized relative to the H1's own font-size (em)
+   instead of the global .icon utility's fixed 20px — same convention/rule
+   repeated across every Payroll page whose H1 is prefixed with a topic
+   icon (see index.html's identical rule for the full rationale). */
+h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align: middle; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pt-3 pb-2">
+    {% include 'payroll/_breadcrumb.html' %}
+
+    <div class="mb-3 border-bottom pb-2">
+        <h1 class="h2 mb-0"><i class="ri-history-line icon heading-icon me-2"></i>Pay Calendars History</h1>
+        <p class="text-muted small mb-0">Every Pay Calendar ever created, filterable by Year and Location.</p>
+    </div>
+
+    <!-- Filters -->
+    <div class="card mb-3">
+        <div class="card-body">
+            {# hist_year/hist_location are this page's own filters, kept
+               separate from the main Payroll page's pay_calendar/location
+               selection — main_pay_calendar/main_location are only ever
+               carried along so Back still returns to the right place. #}
+            <div class="history-filter-row">
+                <div class="history-filter-group">
+                    <div class="history-filter-label">Year</div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a href="{{ url_for('payroll.pay_calendars_history', pay_calendar=main_pay_calendar or None, location=main_location or None, hist_location=hist_location or None) }}"
+                           class="btn btn-sm {{ 'btn-primary' if not hist_year else 'btn-outline-secondary' }}">All Years</a>
+                        {% for y in history_years %}
+                        <a href="{{ url_for('payroll.pay_calendars_history', pay_calendar=main_pay_calendar or None, location=main_location or None, hist_year=y, hist_location=hist_location or None) }}"
+                           class="btn btn-sm {{ 'btn-primary' if hist_year == y else 'btn-outline-secondary' }}">{{ y }}</a>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="history-filter-divider d-none d-md-block"></div>
+                <div class="history-filter-group">
+                    <div class="history-filter-label">Location</div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a href="{{ url_for('payroll.pay_calendars_history', pay_calendar=main_pay_calendar or None, location=main_location or None, hist_year=hist_year or None) }}"
+                           class="btn btn-sm {{ 'btn-primary' if not hist_location else 'btn-outline-secondary' }}">All Locations</a>
+                        {% for loc in locations %}
+                        <a href="{{ url_for('payroll.pay_calendars_history', pay_calendar=main_pay_calendar or None, location=main_location or None, hist_year=hist_year or None, hist_location=loc.id) }}"
+                           class="btn btn-sm {{ 'btn-primary' if hist_location == loc.id|string else 'btn-outline-secondary' }}">{{ loc.name }}</a>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pay Calendars table -->
+    <div class="card">
+        <div class="card-header">
+            <h5 class="card-title mb-0 section-header-label"><i class="ri-calendar-todo-line icon me-2"></i>Pay Calendars</h5>
+        </div>
+        <div class="card-body p-0">
+            {% if history_pay_calendars %}
+            <div class="table-responsive">
+                <table class="table table-striped table-hover mb-0">
+                    <thead>
+                        <tr>
+                            <th>Month</th>
+                            <th class="text-end">Employees</th>
+                            <th class="text-end">Actual Salary</th>
+                            <th class="text-end">Pay</th>
+                            <th class="text-center">Status</th>
+                            <th class="text-center">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for c in history_pay_calendars %}
+                        <tr>
+                            <td><strong>{{ c.name }}</strong></td>
+                            <td class="text-end">{{ c.calculated_count }}</td>
+                            <td class="text-end">₹{{ '{:,.2f}'.format(c.total_gross_pay|float) }}</td>
+                            <td class="text-end fw-bold text-success">₹{{ '{:,.2f}'.format(c.total_net_pay|float) }}</td>
+                            <td class="text-center">
+                                {% if c.is_fully_saved %}
+                                <span class="badge status-badge-saved">Saved</span>
+                                {% else %}
+                                <span class="badge status-badge-pending">Pending ({{ c.pending_count }})</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                <a href="{{ url_for('payroll.view_payroll_cycle', cycle_id=c.id, location=main_location or None, origin='history', hist_year=hist_year or None, hist_location=hist_location or None) }}" class="btn btn-sm btn-outline-secondary">View</a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center text-muted py-5">
+                <i class="ri-calendar-todo-line icon mb-3" style="font-size:48px;"></i>
+                <h5>No Pay Calendars Found</h5>
+                <p class="mb-0">{{ 'No Pay Calendars match this filter.' if (hist_year or hist_location) else 'Use the Pay Calendar card on the Payroll page to create your first one.' }}</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// See index.html's identical pageshow guard for the full rationale — a
+// bfcache-restored History page (e.g. hitting the physical Back button
+// after opening a Pay Calendar's own detail page and returning) can show a
+// stale list until a manual refresh; this forces a fresh load only for
+// that specific restore case.
+window.addEventListener('pageshow', function (e) {
+    if (e.persisted) window.location.reload();
+});
+</script>
+{% endblock %}

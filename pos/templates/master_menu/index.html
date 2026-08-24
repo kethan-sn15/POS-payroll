@@ -1,0 +1,362 @@
+{% extends "base.html" %}
+
+{% block title %}Master Menu - Sip & Snack Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <h1 class="h2">Master Menu</h1>
+    <div class="btn-toolbar mb-2 mb-md-0">
+        <a href="{{ url_for('master_menu.add') }}" class="btn btn-primary">
+            <i class="ri-add-line icon me-2"></i>
+            Add Menu Item
+        </a>
+    </div>
+</div>
+
+<!-- Search and Sort Controls -->
+<div class="row mb-3" data-testid="search-controls">
+    <div class="col-md-8">
+        <form method="GET" class="d-flex gap-2" id="searchForm" data-testid="search-form" role="search">
+            <div class="input-group flex-grow-1">
+                <span class="input-group-text" style="background-color: #007bff; color: white;" data-testid="search-icon">
+                    <i class="ri-search-line icon" aria-hidden="true"></i>
+                </span>
+                <input type="text" class="form-control" id="searchInput" name="search" data-testid="search-input"
+                       placeholder="Search by name, description, or category..."
+                       value="{{ search_query }}" aria-label="Search menu items" autocomplete="off">
+                <button type="button" class="btn btn-danger" id="clearSearch" data-testid="clear-search-btn"
+                        aria-label="Clear search" title="Clear search">
+                    <i class="ri-close-line icon" style="color: white;" aria-hidden="true"></i>
+                </button>
+            </div>
+            <button type="submit" class="btn btn-primary" data-testid="search-submit-btn">Search</button>
+        </form>
+    </div>
+    <div class="col-md-4">
+        <div class="d-flex gap-2" data-testid="sort-controls">
+            <select class="form-select" id="sortSelect" name="sort" data-testid="sort-select" aria-label="Sort menu items by">
+                <option value="category_name" {{ 'selected' if sort_by == 'category_name' else '' }}>Category & Name</option>
+                <option value="name" {{ 'selected' if sort_by == 'name' else '' }}>Name</option>
+                <option value="status" {{ 'selected' if sort_by == 'status' else '' }}>Status</option>
+                <option value="created" {{ 'selected' if sort_by == 'created' else '' }}>Created Date</option>
+            </select>
+            <div class="btn-group" role="group" data-testid="sort-order-group" aria-label="Sort order">
+                <input type="radio" class="btn-check" id="sortAsc" name="order" value="asc" data-testid="sort-asc-radio"
+                       {{ 'checked' if sort_order == 'asc' else '' }} autocomplete="off">
+                <label class="btn btn-success" for="sortAsc" data-testid="sort-asc-label" aria-label="Sort ascending">
+                    <i class="ri-arrow-up-line icon" style="color: white;" aria-hidden="true"></i>
+                </label>
+                <input type="radio" class="btn-check" id="sortDesc" name="order" value="desc" data-testid="sort-desc-radio"
+                       {{ 'checked' if sort_order == 'desc' else '' }} autocomplete="off">
+                <label class="btn btn-warning" for="sortDesc" data-testid="sort-desc-label" aria-label="Sort descending">
+                    <i class="ri-arrow-down-line icon" style="color: white;" aria-hidden="true"></i>
+                </label>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Results Summary -->
+{% if search_query %}
+<div class="alert alert-info mb-3">
+    <i class="ri-information-line icon me-2"></i>
+    Found <strong>{{ menu_items|length }}</strong> item{{ 's' if menu_items|length != 1 else '' }}
+    matching "<strong>{{ search_query }}</strong>"
+    <a href="{{ url_for('master_menu.index') }}" class="alert-link ms-2">Clear search</a>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-body">
+        {% if menu_items %}
+        <div class="table-responsive" data-testid="menu-items-table-container">
+            <table class="table table-striped table-hover" data-testid="menu-items-table" role="table" aria-label="Menu items list">
+                <thead>
+                    <tr data-testid="menu-items-table-header">
+                        <th scope="col" data-testid="header-image">Image</th>
+                        <th scope="col" data-testid="header-name">Name</th>
+                        <th scope="col" data-testid="header-description">Description</th>
+                        <th scope="col" data-testid="header-category">Category</th>
+                        <th scope="col" data-testid="header-status">Status</th>
+                        <th scope="col" data-testid="header-actions">Actions</th>
+                    </tr>
+                </thead>
+                <tbody data-testid="menu-items-table-body">
+                    {% for item in menu_items %}
+                    <tr data-testid="menu-item-row-{{ item.id }}" data-item-id="{{ item.id }}">
+                        <td data-testid="item-image-{{ item.id }}">
+                            {% if item.image_data %}
+                            <img src="{{ item.image_data }}" alt="Image of {{ item.name }}"
+                                 class="rounded border" style="width: 60px; height: 60px; object-fit: cover; background-color: white; box-shadow: 0 2px 4px rgba(0,0,0,0.1);"
+                                 data-testid="item-image-img-{{ item.id }}">
+                            {% else %}
+                            <div class="bg-light rounded border d-flex align-items-center justify-content-center"
+                                 style="width: 60px; height: 60px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);"
+                                 data-testid="item-image-placeholder-{{ item.id }}">
+                                <i class="ri-image-line icon text-muted" aria-hidden="true"></i>
+                            </div>
+                            {% endif %}
+                        </td>
+                        <td data-testid="item-name-{{ item.id }}">{{ item.name }}</td>
+                        <td data-testid="item-description-{{ item.id }}">{{ item.description or '-' }}</td>
+                        <td data-testid="item-category-{{ item.id }}">{{ item.category or '-' }}</td>
+                        <td data-testid="item-status-{{ item.id }}">
+                            <span class="badge bg-{{ 'success' if item.is_active else 'secondary' }}"
+                                  data-testid="item-status-badge-{{ item.id }}">
+                                {{ 'Active' if item.is_active else 'Inactive' }}
+                            </span>
+                        </td>
+                        <td data-testid="item-actions-{{ item.id }}">
+                            <div class="d-flex gap-1">
+                                <a href="{{ url_for('master_menu.edit', item_id=item.id) }}" class="btn btn-sm btn-light text-primary"
+                                   data-bs-toggle="tooltip" data-bs-placement="top" title="Edit menu item: {{ item.name }}"
+                                   data-testid="edit-btn-{{ item.id }}" aria-label="Edit {{ item.name }}">
+                                    <i class="bi bi-pencil-square" aria-hidden="true"></i> Edit
+                                </a>
+                                <button type="button" class="btn btn-sm btn-light text-secondary toggle-status-btn"
+                                        data-item-id="{{ item.id }}"
+                                        data-item-status="{{ 'true' if item.is_active else 'false' }}"
+                                        data-bs-toggle="tooltip" data-bs-placement="top"
+                                        title="{{ 'Deactivate' if item.is_active else 'Activate' | e }} menu item: {{ item.name }}"
+                                        id="toggle-btn-{{ item.id }}" data-testid="toggle-status-btn-{{ item.id }}"
+                                        aria-label="{{ 'Deactivate' if item.is_active else 'Activate' | e }} {{ item.name }}">
+                                    <i class="bi {{ 'bi-toggle-on' if item.is_active else 'bi-toggle-off' }}" aria-hidden="true"></i>
+                                    {{ 'Deactivate' if item.is_active else 'Activate' | e }}
+                                </button>
+                                <button type="button" class="btn btn-sm btn-light text-danger delete-item-btn"
+                                        data-item-id="{{ item.id }}"
+                                        data-item-name="{{ item.name|replace("'", "\\'")|replace('"', '\\"')|replace('\n', ' ')|replace('\r', ' ') }}"
+                                        data-bs-toggle="tooltip" data-bs-placement="top" title="Delete menu item: {{ item.name }}"
+                                        id="delete-btn-{{ item.id }}" data-testid="delete-btn-{{ item.id }}"
+                                        aria-label="Delete {{ item.name }}">
+                                    <i class="bi bi-trash" aria-hidden="true"></i> Delete
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="text-center py-5">
+<i class="ri-restaurant-2-line icon text-muted mb-3" style="font-size: 48px;"></i>
+            <h5 class="text-muted">No menu items found</h5>
+            <p class="text-muted">Get started by adding your first menu item.</p>
+            <a href="{{ url_for('master_menu.add') }}" class="btn btn-primary">
+                <i class="ri-add-line icon me-2"></i>
+                Add First Menu Item
+            </a>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Delete Modal -->
+<div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="deleteModalLabel">Confirm Delete</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                Are you sure you want to delete "<span id="deleteItemName"></span>"? This action cannot be undone.
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <form id="deleteForm" method="POST" style="display: inline;">
+                    <button type="submit" class="btn btn-danger">Delete</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Toggle Status Modal -->
+<div class="modal fade" id="toggleStatusModal" tabindex="-1" aria-labelledby="toggleStatusModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="toggleStatusModalLabel">Confirm Status Change</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                Are you sure you want to <span id="toggleActionText"></span> this menu item?
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" id="confirmToggleBtn">Confirm</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% block extra_js %}
+<script>
+// Store base URLs to avoid Jinja2 rendering issues in script
+if (typeof window.masterMenuUrls === 'undefined') {
+    window.masterMenuUrls = {
+        deleteBaseUrl: '{{ url_for("master_menu.delete", item_id="") }}',
+        toggleBaseUrl: '{{ url_for("master_menu.toggle_status", item_id="") }}'
+    };
+}
+
+// Search and Sort functionality
+function updateFilters() {
+    const searchInput = document.getElementById('searchInput').value;
+    const sortSelect = document.getElementById('sortSelect').value;
+    const sortOrder = document.querySelector('input[name="order"]:checked').value;
+
+    // Build query string
+    const params = new URLSearchParams();
+    if (searchInput.trim()) {
+        params.set('search', searchInput.trim());
+    }
+    if (sortSelect && sortSelect !== 'category_name') {
+        params.set('sort', sortSelect);
+    }
+    if (sortOrder && sortOrder !== 'asc') {
+        params.set('order', sortOrder);
+    }
+
+    // Update URL without page reload
+    const newUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
+    window.location.href = newUrl;
+}
+
+function clearSearch() {
+    document.getElementById('searchInput').value = '';
+    updateFilters();
+}
+
+function debounce(func, wait) {
+    let timeout;
+    return function executedFunction(...args) {
+        const later = () => {
+            clearTimeout(timeout);
+            func(...args);
+        };
+        clearTimeout(timeout);
+        timeout = setTimeout(later, wait);
+    };
+}
+
+// Initialize search and sort functionality
+document.addEventListener('DOMContentLoaded', function() {
+    // Debounced search input
+    const searchInput = document.getElementById('searchInput');
+    const debouncedUpdate = debounce(updateFilters, 300);
+    searchInput.addEventListener('input', debouncedUpdate);
+
+    // Sort dropdown change
+    document.getElementById('sortSelect').addEventListener('change', updateFilters);
+
+    // Sort order radio buttons
+    document.querySelectorAll('input[name="order"]').forEach(radio => {
+        radio.addEventListener('change', updateFilters);
+    });
+
+    // Clear search button
+    document.getElementById('clearSearch').addEventListener('click', clearSearch);
+
+    // Enter key support for search
+    searchInput.addEventListener('keypress', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            updateFilters();
+        }
+    });
+});
+
+function deleteItem(itemId, itemName) {
+    document.getElementById('deleteItemName').textContent = itemName;
+    document.getElementById('deleteForm').action = window.masterMenuUrls.deleteBaseUrl + itemId;
+    new bootstrap.Modal(document.getElementById('deleteModal')).show();
+}
+
+function toggleStatus(itemId, currentStatus) {
+    // Store values for the modal confirm button
+    window.pendingToggle = {
+        itemId: itemId,
+        currentStatus: currentStatus
+    };
+
+    const action = currentStatus ? 'deactivate' : 'activate';
+    document.getElementById('toggleActionText').textContent = action;
+    new bootstrap.Modal(document.getElementById('toggleStatusModal')).show();
+}
+
+function confirmToggleStatus() {
+    if (window.pendingToggle) {
+        const { itemId } = window.pendingToggle;
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = window.masterMenuUrls.toggleBaseUrl + itemId;
+        document.body.appendChild(form);
+        form.submit();
+    }
+}
+
+// Initialize tooltips and button event listeners
+if (typeof window.tooltipInitialized === 'undefined') {
+    document.addEventListener('DOMContentLoaded', function() {
+        // Initialize tooltips
+        var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
+        var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
+            return new bootstrap.Tooltip(tooltipTriggerEl);
+        });
+
+        // Add event listeners for toggle status buttons
+        document.addEventListener('click', function(e) {
+            if (e.target.classList.contains('toggle-status-btn') || e.target.closest('.toggle-status-btn')) {
+                e.preventDefault();
+                var button = e.target.classList.contains('toggle-status-btn') ? e.target : e.target.closest('.toggle-status-btn');
+                var itemId = button.getAttribute('data-item-id');
+                var itemStatus = button.getAttribute('data-item-status') === 'true';
+                toggleStatus(itemId, itemStatus);
+            }
+        });
+
+        // Add event listeners for delete buttons
+        document.addEventListener('click', function(e) {
+            if (e.target.classList.contains('delete-item-btn') || e.target.closest('.delete-item-btn')) {
+                e.preventDefault();
+                var button = e.target.classList.contains('delete-item-btn') ? e.target : e.target.closest('.delete-item-btn');
+                var itemId = button.getAttribute('data-item-id');
+                var itemName = button.getAttribute('data-item-name');
+                deleteItem(itemId, itemName);
+            }
+        });
+
+        // Add event listener for toggle status confirm button
+        document.getElementById('confirmToggleBtn').addEventListener('click', function() {
+            // Hide modal first, then proceed with action
+            const modalElement = document.getElementById('toggleStatusModal');
+            const modal = bootstrap.Modal.getInstance(modalElement);
+
+            // Remove focus from any element inside the modal before hiding
+            const activeElement = document.activeElement;
+            if (modalElement.contains(activeElement)) {
+                activeElement.blur();
+            }
+
+            modal.hide();
+            confirmToggleStatus();
+        });
+
+        // Handle modal hide events to prevent aria-hidden focus issues
+        const toggleModal = document.getElementById('toggleStatusModal');
+        toggleModal.addEventListener('hide.bs.modal', function() {
+            // Remove focus from any element inside the modal before it gets aria-hidden
+            const activeElement = document.activeElement;
+            if (this.contains(activeElement)) {
+                activeElement.blur();
+            }
+        });
+    });
+    window.tooltipInitialized = true;
+}
+</script>
+{% endblock %}
+{% endblock %}

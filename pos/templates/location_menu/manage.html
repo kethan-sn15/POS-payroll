@@ -1,0 +1,465 @@
+{% extends "base.html" %}
+
+{% block title %}Manage Menu - {{ location.name }} - Sip & Snack Portal{% endblock %}
+
+{% block content %}
+<style>
+    /* Item cards auto-fit to the available width (container-based, not viewport),
+       so the layout stays tidy on phone, tablet portrait AND landscape. */
+    .lm-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: .5rem; }
+    .lm-card-grid > .card { margin-bottom: 0; height: 100%; }
+</style>
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <div>
+        <h1 class="h2">Manage Menu</h1>
+        <p class="text-muted mb-0">{{ location.name }} - {{ location.city }}{% if location.state %}, {{ location.state }}{% endif %}</p>
+    </div>
+    <div class="btn-toolbar mb-2 mb-md-0 gap-2">
+        <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#createItemModal">
+            <i class="ri-add-line icon me-1"></i>Create New Item
+        </button>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-12 col-xxl-8">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="card-title mb-0">Available Master Menu Items</h5>
+            </div>
+            <div class="card-body">
+                {% if master_menu %}
+                <div class="table-responsive d-none">
+                    <table class="table table-striped table-hover">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Category</th>
+                                <th>Location Price</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in master_menu %}
+                            <tr>
+                                <td>
+                                    <div class="d-flex align-items-center gap-2">
+                                        {% if item.image_data %}<img src="{{ item.image_data }}" alt="" style="width:38px;height:38px;object-fit:contain;flex-shrink:0;">{% endif %}
+                                        <span>{{ item.name }}</span>
+                                    </div>
+                                </td>
+                                <td>{{ item.category or '-' }}</td>
+                                <td>
+                                    {% if item.name in assigned_items %}
+                                        ₹{{ "%.2f"|format(assigned_items[item.name].price) }}
+                                    {% else %}
+                                        <span class="text-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if item.name in assigned_items %}
+                                        <span class="badge bg-success">Assigned</span>
+                                        {% set sec = assigned_items[item.name].section or 'all' %}
+                                        <span class="badge bg-light text-dark border">{% if sec == 'morning' %}<i class="ri-sun-line"></i> Morning{% elif sec == 'evening' %}<i class="ri-moon-line"></i> Evening{% else %}Both{% endif %}</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">Not Assigned</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <div class="d-flex gap-1">
+                                        {% if item.name in assigned_items %}
+                                            <button type="button" class="btn btn-sm btn-light text-primary"
+                                                    data-location-menu-id="{{ assigned_items[item.name].location_menu_id }}"
+                                                    data-item-name="{{ item.name }}"
+                                                    data-item-price="{{ assigned_items[item.name].price }}"
+                                                    data-item-section="{{ assigned_items[item.name].section or 'all' }}"
+                                                    data-item-mmid="{{ assigned_items[item.name].master_menu_id }}"
+                                                    data-item-image="{{ assigned_items[item.name].image_data or '' }}"
+                                                    data-is-available="{{ assigned_items[item.name].is_available|lower }}"
+                                                    data-bs-toggle="modal" data-bs-target="#editItemModal"
+                                                    onclick="prepareEditModal(this)"
+                                                    data-bs-toggle="tooltip" data-bs-placement="top" title="Edit">
+                                                Edit
+                                            </button>
+                                            <button type="button" class="btn btn-sm btn-light text-danger"
+                                                    data-location-menu-id="{{ assigned_items[item.name].location_menu_id }}"
+                                                    data-item-name="{{ item.name }}"
+                                                    data-bs-toggle="modal" data-bs-target="#deleteModal"
+                                                    onclick="prepareDeleteModal(this)"
+                                                    data-bs-toggle="tooltip" data-bs-placement="top" title="Remove">
+                                                Remove
+                                            </button>
+                                        {% else %}
+                                            <button type="button" class="btn btn-sm btn-light text-success"
+                                                    data-item-id="{{ item.id }}"
+                                                    data-item-name="{{ item.name }}"
+                                                    data-item-price="0"
+                                                    data-bs-toggle="modal" data-bs-target="#addItemModal"
+                                                    onclick="prepareAddModal(this)"
+                                                    data-bs-toggle="tooltip" data-bs-placement="top" title="Add to Menu">
+                                                Add to Menu
+                                            </button>
+                                        {% endif %}
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Responsive card grid: 1 / 2 / 3 per row by screen width, so it
+                     fits cleanly in portrait AND landscape (no cramped table). -->
+                <div class="lm-card-grid">
+                    {% for item in master_menu %}
+                    <div class="card">
+                        <div class="card-body py-2 px-3">
+                            <div class="d-flex align-items-center gap-2">
+                                {% if item.image_data %}<img src="{{ item.image_data }}" alt="" style="width:42px;height:42px;object-fit:contain;flex-shrink:0;">{% endif %}
+                                <div class="flex-grow-1" style="min-width:0;">
+                                    <div class="fw-bold text-truncate">{{ item.name }}</div>
+                                    <div class="small text-muted text-truncate">{{ item.category or 'Uncategorised' }}{% if item.name in assigned_items %} &middot; <span class="fw-bold text-dark">₹{{ "%.2f"|format(assigned_items[item.name].price) }}</span>{% endif %}</div>
+                                </div>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center mt-2">
+                                <div>
+                                    {% if item.name in assigned_items %}
+                                        <span class="badge bg-success">Assigned</span>
+                                        {% set sec = assigned_items[item.name].section or 'all' %}
+                                        <span class="badge bg-light text-dark border">{% if sec == 'morning' %}<i class="ri-sun-line"></i> Morning{% elif sec == 'evening' %}<i class="ri-moon-line"></i> Evening{% else %}Both{% endif %}</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">Not Assigned</span>
+                                    {% endif %}
+                                </div>
+                                <div class="d-flex gap-1 flex-shrink-0">
+                                    {% if item.name in assigned_items %}
+                                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                                data-location-menu-id="{{ assigned_items[item.name].location_menu_id }}"
+                                                data-item-name="{{ item.name }}"
+                                                data-item-price="{{ assigned_items[item.name].price }}"
+                                                data-item-section="{{ assigned_items[item.name].section or 'all' }}"
+                                                data-item-mmid="{{ assigned_items[item.name].master_menu_id }}"
+                                                data-item-image="{{ assigned_items[item.name].image_data or '' }}"
+                                                data-is-available="{{ assigned_items[item.name].is_available|lower }}"
+                                                data-bs-toggle="modal" data-bs-target="#editItemModal" onclick="prepareEditModal(this)">
+                                            <i class="ri-edit-line"></i>
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                                data-location-menu-id="{{ assigned_items[item.name].location_menu_id }}"
+                                                data-item-name="{{ item.name }}"
+                                                data-bs-toggle="modal" data-bs-target="#deleteModal" onclick="prepareDeleteModal(this)">
+                                            <i class="ri-delete-bin-line"></i>
+                                        </button>
+                                    {% else %}
+                                        <button type="button" class="btn btn-sm btn-success"
+                                                data-item-id="{{ item.id }}"
+                                                data-item-name="{{ item.name }}"
+                                                data-item-price="0"
+                                                data-bs-toggle="modal" data-bs-target="#addItemModal" onclick="prepareAddModal(this)">
+                                            <i class="ri-add-line me-1"></i>Add
+                                        </button>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="text-center py-4">
+                    <p class="text-muted">No menu items yet. Create the first item for this store.</p>
+                    <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#createItemModal">
+<i class="ri-add-line icon me-2"></i>
+                        Create New Item
+                    </button>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xxl-4">
+        <div class="card">
+            <div class="card-header">
+                <h6 class="card-title mb-0">Quick Stats</h6>
+            </div>
+            <div class="card-body">
+                <dl class="row">
+                    <dt class="col-sm-8">Total Menu Items:</dt>
+                    <dd class="col-sm-4">{{ master_menu|length }}</dd>
+
+                    <dt class="col-sm-8">Assigned Items:</dt>
+                    <dd class="col-sm-4">{{ assigned_items|length }}</dd>
+
+                    <dt class="col-sm-8">Available Items:</dt>
+                    <dd class="col-sm-4">{{ master_menu|length - assigned_items|length }}</dd>
+                </dl>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<!-- Create New Item Modal -->
+<div class="modal fade" id="createItemModal" tabindex="-1" inert>
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Create New Menu Item</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form method="POST" action="{{ url_for('location_menu.create_item', location_id=location.id) }}">
+                <div class="modal-body">
+                    <p class="text-muted small">Adds a new item directly to <strong>{{ location.name }}</strong>'s menu.</p>
+                    <div class="mb-3">
+                        <label class="form-label">Item Name <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" name="name" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Category</label>
+                        <input type="text" class="form-control" name="category" list="categoryOptions" placeholder="e.g. Beverages">
+                        <datalist id="categoryOptions">
+                            {% for cat in categories %}
+                            <option value="{{ cat }}"></option>
+                            {% endfor %}
+                        </datalist>
+                        <div class="form-text">Pick an existing category or type a new one.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Description (optional)</label>
+                        <input type="text" class="form-control" name="description">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Price at this store</label>
+                        <div class="input-group">
+                            <span class="input-group-text">₹</span>
+                            <input type="number" class="form-control" name="price" step="0.01" min="0" value="0">
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Section</label>
+                        <select class="form-select" name="section">
+                            <option value="morning">Morning</option>
+                            <option value="evening">Evening</option>
+                            <option value="all" selected>Both (Morning &amp; Evening)</option>
+                        </select>
+                        <div class="form-text">Which breakfast section this item shows under on the order screen.</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success">Create &amp; Add to Menu</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Add Item Modal -->
+<div class="modal fade" id="addItemModal" tabindex="-1" inert>
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="addItemModalLabel">Add Menu Item</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="addItemForm" method="POST">
+                <div class="modal-body">
+                    <p>Adding: <strong id="addItemName"></strong></p>
+                    <div class="mb-3">
+                        <label for="addItemPrice" class="form-label">Location Price (optional)</label>
+                        <div class="input-group">
+                            <span class="input-group-text">₹</span>
+                            <input type="number" class="form-control" id="addItemPrice" name="price" step="0.01" min="0">
+                        </div>
+                        <div class="form-text">Leave empty to use master price</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Add Item</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Item Modal -->
+<div class="modal fade" id="editItemModal" tabindex="-1" inert>
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="editItemModalLabel">Edit Menu Item</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="editItemForm" method="POST">
+                <div class="modal-body">
+                    <p>Editing: <strong id="editItemName"></strong></p>
+                    <div class="mb-3">
+                        <label for="editItemPrice" class="form-label">Location Price</label>
+                        <div class="input-group">
+                            <span class="input-group-text">₹</span>
+                            <input type="number" class="form-control" id="editItemPrice" name="price" step="0.01" min="0" required>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="editItemSection" class="form-label">Section</label>
+                        <select class="form-select" id="editItemSection" name="section">
+                            <option value="morning">Morning</option>
+                            <option value="evening">Evening</option>
+                            <option value="all">Both (Morning &amp; Evening)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Update Item</button>
+                </div>
+            </form>
+            <hr class="my-0">
+            <!-- Dish photo upload (its own form: file upload needs multipart) -->
+            <form id="editImageForm" method="POST" enctype="multipart/form-data">
+                <div class="modal-body pt-3">
+                    <label class="form-label fw-bold">Dish photo</label>
+                    <div class="d-flex align-items-center gap-3 mb-2">
+                        <img id="editItemImagePreview" alt="" style="width:60px;height:60px;object-fit:cover;border-radius:8px;border:1px solid #e9e7e1;background:#f4f3ef;">
+                        <div class="small text-muted">Upload a photo of this dish (JPG/PNG). It replaces the current one on the menu.</div>
+                    </div>
+                    <input type="file" class="form-control" name="image" accept="image/*" required>
+                </div>
+                <div class="modal-footer">
+                    <button type="submit" class="btn btn-dark"><i class="ri-upload-2-line icon me-1"></i>Upload photo</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Delete Modal -->
+<div class="modal fade" id="deleteModal" tabindex="-1" inert>
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="deleteModalLabel">Confirm Remove</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                Are you sure you want to remove "<span id="deleteItemName"></span>" from this location's menu?
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <form id="deleteForm" method="POST" style="display: inline;">
+                    <button type="submit" class="btn btn-danger">Remove</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% block extra_js %}
+<style>
+/* Fix accessibility issue by preventing aria-hidden from affecting shown modals */
+.modal.show[aria-hidden="true"] {
+    /* Override Bootstrap's aria-hidden when modal is shown */
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    z-index: 1055 !important;
+    width: 100% !important;
+    height: 100% !important;
+    overflow: hidden !important;
+    outline: 0 !important;
+}
+
+/* Ensure modal content is accessible when shown */
+.modal.show[aria-hidden="true"] .modal-dialog {
+    position: relative !important;
+    width: auto !important;
+    margin: 0.5rem !important;
+    pointer-events: auto !important;
+}
+
+.modal.show[aria-hidden="true"] .modal-content {
+    position: relative !important;
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    pointer-events: auto !important;
+    background-color: #fff !important;
+    background-clip: padding-box !important;
+    border: 1px solid rgba(0, 0, 0, 0.2) !important;
+    border-radius: 0.3rem !important;
+    outline: 0 !important;
+}
+</style>
+<script>
+function prepareAddModal(button) {
+    const menuItemId = button.getAttribute('data-item-id');
+    const itemName = button.getAttribute('data-item-name');
+    const masterPrice = button.getAttribute('data-item-price');
+
+    document.getElementById('addItemName').textContent = itemName;
+    document.getElementById('addItemPrice').value = masterPrice;
+    document.getElementById('addItemForm').action = '{{ url_for("location_menu.add_item", location_id=location.id, menu_item_id="") }}' + menuItemId;
+}
+
+function prepareEditModal(button) {
+    const locationMenuId = button.getAttribute('data-location-menu-id');
+    const itemName = button.getAttribute('data-item-name');
+    const currentPrice = button.getAttribute('data-item-price');
+    const isAvailable = button.getAttribute('data-is-available') === 'true';
+
+    document.getElementById('editItemName').textContent = itemName;
+    document.getElementById('editItemPrice').value = currentPrice;
+    document.getElementById('editItemSection').value = button.getAttribute('data-item-section') || 'all';
+    document.getElementById('editItemForm').action = '{{ url_for("location_menu.update_item", location_id=location.id, location_menu_id="") }}' + locationMenuId;
+    // Dish-photo upload: point its form at this item + show the current photo.
+    var mmid = button.getAttribute('data-item-mmid') || '';
+    document.getElementById('editImageForm').action = '{{ url_for("location_menu.upload_item_image", location_id=location.id, master_menu_id="") }}' + mmid;
+    var prev = document.getElementById('editItemImagePreview');
+    var img = button.getAttribute('data-item-image');
+    if (img) { prev.src = img; prev.style.visibility = 'visible'; } else { prev.removeAttribute('src'); prev.style.visibility = 'hidden'; }
+}
+
+function prepareDeleteModal(button) {
+    const locationMenuId = button.getAttribute('data-location-menu-id');
+    const itemName = button.getAttribute('data-item-name');
+
+    document.getElementById('deleteItemName').textContent = itemName;
+    document.getElementById('deleteForm').action = '{{ url_for("location_menu.remove_item", location_id=location.id, location_menu_id="") }}' + locationMenuId;
+}
+
+// Handle modal accessibility
+document.addEventListener('DOMContentLoaded', function() {
+    ['createItemModal', 'addItemModal', 'editItemModal', 'deleteModal'].forEach(modalId => {
+        const modalElement = document.getElementById(modalId);
+        if (modalElement) {
+            modalElement.addEventListener('show.bs.modal', function() {
+                // Remove inert when modal is shown
+                this.removeAttribute('inert');
+            });
+
+            modalElement.addEventListener('hide.bs.modal', function() {
+                // Restore inert when modal is hidden
+                this.setAttribute('inert', '');
+            });
+        }
+    });
+});
+
+// Initialize tooltips and button event listeners
+if (typeof window.tooltipInitialized === 'undefined') {
+    document.addEventListener('DOMContentLoaded', function() {
+        // Initialize tooltips
+        var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
+        var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
+            return new bootstrap.Tooltip(tooltipTriggerEl);
+        });
+    });
+    window.tooltipInitialized = true;
+}
+
+</script>
+{% endblock %}
+{% endblock %}

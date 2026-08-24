@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+
+{% block title %}Record Daily Usage - Sip & Snack Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <div>
+        <p class="text-muted mb-1">Location</p>
+        <h1 class="h2 mb-0">{{ location.name }}</h1>
+    </div>
+    <div class="text-end">
+        <p class="text-muted mb-1">Date</p>
+        <h2 class="h4 mb-0">{{ record_date }}</h2>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">
+            <i class="ri-todo-line icon me-2"></i>Daily Inventory Usage
+        </h5>
+        <a href="{{ url_for('inventory.daily_usage', date=record_date, location_id=location.id) }}" class="btn btn-outline-secondary">
+            <i class="ri-arrow-left-line icon me-1"></i>Back to Records
+        </a>
+    </div>
+    <div class="card-body">
+        {% if not inventory_items %}
+        <div class="text-center py-4">
+            <i class="ri-archive-stack-line icon text-muted" style="font-size: 3rem;"></i>
+            <h6 class="text-muted mt-2">No inventory items found for this location.</h6>
+        </div>
+        {% else %}
+        <form method="POST" action="{{ url_for('inventory.record_daily_usage', location_id=location.id, date=record_date) }}">
+            <input type="hidden" name="date" value="{{ record_date }}">
+            <input type="hidden" name="location_id" value="{{ location.id }}">
+
+            {% if is_store_manager() %}
+            <!-- Store manager: simple entry, but with opening stock and a live
+                 closing-stock preview for context — not just a bare input. -->
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead>
+                        <tr>
+                            <th style="width: 30%;">Item</th>
+                            <th style="width: 15%;" class="text-end">Opening</th>
+                            <th style="width: 35%;">Used today</th>
+                            <th style="width: 20%;" class="text-end">Closing</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% set ns = namespace(category=None) %}
+                        {% for item in inventory_items %}
+                        {% if item.category != ns.category %}
+                        <tr class="table-light">
+                            <td colspan="4" class="fw-semibold">{{ item.category or 'Uncategorized' }}</td>
+                        </tr>
+                        {% set ns.category = item.category %}
+                        {% endif %}
+                        {% set item_id = item.master_inventory_id|string %}
+                        <tr data-simple-usage-row="{{ item_id }}" data-opening="{{ item.current_stock or 0 }}">
+                            <td class="fw-semibold">{{ item.name }}</td>
+                            <td class="text-end text-muted">{{ item.current_stock or 0 }} {{ item.unit|unit_label }}</td>
+                            <td>
+                                <div class="input-group">
+                                    <input type="number" step="0.001" min="0" inputmode="decimal"
+                                           class="form-control used-simple-input" name="used_{{ item_id }}" placeholder="0">
+                                    {% set u = (item.unit or '')|lower %}
+                                    {% if u in ['kg','kgs','kilogram','kilograms'] %}
+                                    <select class="form-select flex-grow-0" style="max-width:84px;" name="unit_{{ item_id }}">
+                                        <option value="kg">kg</option>
+                                        <option value="g">g</option>
+                                    </select>
+                                    {% elif u in ['l','litre','litres','liter','liters'] %}
+                                    <select class="form-select flex-grow-0" style="max-width:84px;" name="unit_{{ item_id }}">
+                                        <option value="l">L</option>
+                                        <option value="ml">ml</option>
+                                    </select>
+                                    {% else %}
+                                    <span class="input-group-text">{{ item.unit|unit_label if item.unit else 'unit' }}</span>
+                                    <input type="hidden" name="unit_{{ item_id }}" value="{{ item.unit }}">
+                                    {% endif %}
+                                </div>
+                            </td>
+                            <td class="text-end closing-simple-output text-muted">{{ item.current_stock or 0 }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="alert alert-info mt-3">
+                <i class="ri-information-line icon me-2"></i>
+                Enter how much of each item you used today. Leave blank for items you didn't use. Closing updates automatically as you type.
+            </div>
+            {% else %}
+            <!-- Owner: detailed opening / closing / wastage -->
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead>
+                        <tr>
+                            <th style="width: 28%;">Item</th>
+                            <th style="width: 12%;">Unit</th>
+                            <th style="width: 15%;">Opening Stock</th>
+                            <th style="width: 15%;">Used</th>
+                            <th style="width: 15%;">Wastage</th>
+                            <th style="width: 15%;">Closing Stock</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% set ns = namespace(category=None) %}
+                        {% for item in inventory_items %}
+                        {% if item.category != ns.category %}
+                        <tr class="table-light">
+                            <td colspan="6" class="fw-semibold">{{ item.category or 'Uncategorized' }}</td>
+                        </tr>
+                        {% set ns.category = item.category %}
+                        {% endif %}
+                        {% set item_id = item.master_inventory_id|string %}
+                        {% set existing = existing_data.get(item_id) %}
+                        {% set opening = existing.opening_stock if existing else item.current_stock %}
+                        {% set closing = existing.closing_stock if existing else item.current_stock %}
+                        {% set wastage = existing.wastage_quantity if existing else 0 %}
+                        {% set used = opening - closing - wastage %}
+                        <tr data-usage-row="{{ item_id }}">
+                            <td>
+                                <div class="fw-semibold">{{ item.name }}</div>
+                                <div class="text-muted small">Current stock: {{ item.current_stock }}</div>
+                            </td>
+                            <td>{{ item.unit|unit_label }}</td>
+                            <td>
+                                <input type="number" step="0.001" min="0"
+                                       class="form-control opening-input"
+                                       name="opening_{{ item_id }}"
+                                       value="{{ opening if opening is not none else '' }}"
+                                       required>
+                            </td>
+                            <td>
+                                <input type="number" step="0.001" min="0"
+                                       class="form-control used-input"
+                                       value="{{ used }}" placeholder="0">
+                            </td>
+                            <td>
+                                <input type="number" step="0.001" min="0"
+                                       class="form-control wastage-input"
+                                       name="wastage_{{ item_id }}"
+                                       value="{{ wastage if wastage is not none else '' }}">
+                            </td>
+                            <td>
+                                <input type="number" class="form-control closing-output bg-light"
+                                       name="closing_{{ item_id }}"
+                                       value="{{ closing if closing is not none else '' }}"
+                                       readonly required>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="alert alert-info mt-3">
+                <i class="ri-information-line icon me-2"></i>
+                Enter how much was <strong>Used</strong> — the <strong>Closing Stock</strong> fills in automatically (Opening − Used − Wastage).
+            </div>
+            {% endif %}
+
+            <div class="d-flex justify-content-end gap-2 mt-4">
+                <a href="{{ url_for('inventory.daily_usage', date=record_date, location_id=location.id) }}" class="btn btn-outline-secondary">Cancel</a>
+                <button type="submit" class="btn btn-primary">
+                    <i class="ri-save-line icon me-1"></i>Save Usage
+                </button>
+            </div>
+        </form>
+        {% endif %}
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    // Store manager's simple form: opening is fixed (informational), closing
+    // is just a live preview as they type — the server computes the real
+    // closing value the same way on submit.
+    document.querySelectorAll('[data-simple-usage-row]').forEach(row => {
+        const opening = parseFloat(row.dataset.opening) || 0;
+        const used = row.querySelector('.used-simple-input');
+        const closingOutput = row.querySelector('.closing-simple-output');
+        used.addEventListener('input', () => {
+            const usedVal = parseFloat(used.value) || 0;
+            closingOutput.textContent = Math.max(opening - usedVal, 0).toFixed(2);
+        });
+    });
+
+    document.querySelectorAll('[data-usage-row]').forEach(row => {
+        const opening = row.querySelector('.opening-input');
+        const closing = row.querySelector('.closing-output');
+        const wastage = row.querySelector('.wastage-input');
+        const used = row.querySelector('.used-input');
+
+        // Enter how much was Used -> Closing fills in automatically.
+        const updateClosing = () => {
+            const openingVal = parseFloat(opening.value) || 0;
+            const usedVal = parseFloat(used.value) || 0;
+            const wastageVal = parseFloat(wastage.value) || 0;
+            const closingVal = Math.max(openingVal - usedVal - wastageVal, 0);
+            closing.value = closingVal.toFixed(2);
+        };
+
+        opening.addEventListener('input', updateClosing);
+        used.addEventListener('input', updateClosing);
+        wastage.addEventListener('input', updateClosing);
+        updateClosing();
+    });
+});
+</script>
+{% endblock %}
+

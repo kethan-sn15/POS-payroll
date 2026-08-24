@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% block title %}Users - Admin{% endblock %}
+{% block content %}
+<div class="container-fluid mt-3">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2>Users</h2>
+    </div>
+    <div class="card">
+        <div class="card-body">
+            {% if users %}
+            <div class="table-responsive">
+                <table class="table table-striped align-middle">
+                    <thead>
+                        <tr>
+                            <th>Email</th>
+                            <th>Name</th>
+                            <th>Position</th>
+                            <th>Department</th>
+                            <th>Role</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for u in users %}
+                        <tr>
+                            <td>{{ u.email }}</td>
+                            <td>{{ u.full_name or '-' }}</td>
+                            <td>{{ u.position_title or '-' }}</td>
+                            <td>{{ u.department_name or '-' }}</td>
+                            <td>
+                                {% set _r = u.role or 'worker' %}
+                                <span class="badge {% if _r == 'admin' %}bg-danger{% elif _r == 'manager' %}bg-primary{% else %}bg-secondary{% endif %}">{{ _r|capitalize }}</span>
+                            </td>
+                            <td>
+                                {% if u.is_active %}
+                                    <span class="badge bg-success">Active</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">Inactive</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('users.view', user_id=u.id) }}">View</a>
+                                <a class="btn btn-sm btn-outline-success" href="{{ url_for('users.edit', user_id=u.id) }}">Edit</a>
+                                {% if has_perm('users.delete') and session.get('user_uuid') != u.id|string %}
+                                    {% if u.is_active %}
+                                    <form method="POST" action="{{ url_for('users.deactivate', user_id=u.id) }}" class="d-inline" onsubmit="return confirm('Deactivate {{ u.email }}? They will be signed out and unable to log back in until reactivated.');">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                                    </form>
+                                    {% else %}
+                                    <form method="POST" action="{{ url_for('users.reactivate', user_id=u.id) }}" class="d-inline" onsubmit="return confirm('Reactivate {{ u.email }}?');">
+                                        <button type="submit" class="btn btn-sm btn-outline-secondary">Reactivate</button>
+                                    </form>
+                                    {% endif %}
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center text-muted py-5">
+                <i class="ri-team-line icon mb-3" style="font-size: 48px;"></i>
+                <h5>No users found</h5>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+

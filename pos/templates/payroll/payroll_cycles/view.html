@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+
+{% block title %}{{ cycle.name }} - Pay Calendar{% endblock %}
+
+{% block extra_head %}
+<style>
+.status-badge-pending { background: #fde8e8; color: #b42318; font-weight: 700; }
+.status-badge-saved { background: var(--sns-primary-soft); color: var(--sns-primary-dark); font-weight: 700; }
+
+/* Single compact row: icon badge + month/status pill/summary. flex-wrap
+   keeps it from squeezing or overflowing on narrow widths. */
+.cycle-banner {
+    display: flex; align-items: center; gap: .9rem; flex-wrap: wrap;
+    border: 1px solid var(--sns-border); border-radius: 14px; background: var(--sns-surface);
+    padding: .85rem 1.25rem; margin-bottom: 1rem;
+}
+.cycle-banner-icon {
+    width: 2.5rem; height: 2.5rem; border-radius: 50%; flex-shrink: 0; font-size: 1.25rem;
+    display: flex; align-items: center; justify-content: center;
+}
+.cycle-banner.pending .cycle-banner-icon { background: #fde8e8; color: #b42318; }
+.cycle-banner.saved .cycle-banner-icon { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
+.cycle-banner-main { flex: 1 1 15rem; min-width: 0; }
+.cycle-banner-heading { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.cycle-banner-month { font-weight: 700; font-size: 1.05rem; color: var(--sns-ink); }
+.cycle-banner-pill { display: inline-block; padding: .15rem .65rem; border-radius: 999px; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.cycle-banner-pill.pending { background: #fde8e8; color: #b42318; }
+.cycle-banner-pill.saved { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
+.cycle-banner-sub { font-size: .8rem; color: var(--sns-muted); margin-top: .1rem; }
+/* Pay period date range — see index.html's identical rule for the full
+   rationale (this page shares _cycle_content.html's markup with it, so the
+   two must stay visually consistent). */
+.cycle-banner-daterange { font-size: .8rem; color: var(--sns-muted); font-weight: 400; }
+.cycle-banner-sep { color: var(--sns-muted); }
+@media (max-width: 480px) {
+    .cycle-banner-month { order: 0; }
+    .cycle-banner-pill { order: 1; }
+    .cycle-banner-daterange { order: 2; flex-basis: 100%; }
+}
+
+/* Left-edge color accent — exact same technique as Orders' .stats-card
+   (see templates/base.html): overflow:hidden on the card itself clips the
+   ::before strip to the card's OWN rendered corner, so it's guaranteed
+   flush/seamless — a hand-set border-radius on the (only 3px-wide) strip
+   doesn't work, since a border-radius can never exceed half an element's
+   own dimension along that axis: the browser silently clamps a 16px
+   radius request down to ~1.5px on a 3px-wide box, leaving a squared-off
+   nub that doesn't match the card's real curve. Applied to
+   _cycle_content.html's summary cards, shared by this page and the
+   Payroll home page. */
+.payroll-accent-card { position: relative; overflow: hidden; }
+.payroll-accent-card::before {
+    content: ''; position: absolute; top: 0; left: 0; width: 3px; height: 100%;
+    background: currentColor; pointer-events: none;
+}
+.payroll-accent-total-employees { color: #00838f; }
+.payroll-accent-completed { color: var(--sns-primary); }
+.payroll-accent-total-pay { color: #0d47a1; }
+
+.emp-table th, .emp-table td { vertical-align: middle; }
+.emp-row-pending { background: #fdf2f1; }
+/* Visually dulled to read as "inactive" at a glance — desaturated + lower
+   contrast, matching how a disabled control typically looks elsewhere in
+   the app — but this is opacity/filter ONLY, never pointer-events or a
+   disabled attribute, so View/Edit stays fully clickable. */
+.emp-row-inactive { opacity: .6; filter: grayscale(35%); }
+.emp-row-inactive:hover { opacity: .8; filter: grayscale(15%); }
+.status-chip-inactive { background: #eceae4; color: var(--sns-muted); font-weight: 700; }
+.emp-table .action-btns { justify-content: center; flex-wrap: nowrap; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pt-3 pb-2">
+    {% include 'payroll/_breadcrumb.html' %}
+
+    <div class="mb-3 border-bottom pb-2">
+        <h1 class="h2 mb-0">{{ cycle.name }}</h1>
+        <p class="text-muted small mb-0">{{ cycle.start_date.strftime('%b %d, %Y') }} – {{ cycle.end_date.strftime('%b %d, %Y') }} · Pay date {{ cycle.pay_date.strftime('%b %d, %Y') }}</p>
+    </div>
+
+    <div id="cycleContent">
+        {% set origin_page = 'cycle_detail' %}
+        {% include 'payroll/payroll_cycles/_cycle_content.html' %}
+    </div>
+</div>
+
+<!-- Pay Calculator modal -->
+<div class="modal fade" id="calculatorModal" tabindex="-1" aria-labelledby="calculatorModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="calculatorModalLabel"><i class="ri-money-rupee-circle-line icon me-2"></i>Pay Calculator</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="calculatorModalBody">
+                <div class="text-center py-4"><div class="spinner-border" role="status"><span class="visually-hidden">Loading...</span></div></div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function setInnerHtmlAndRunScripts(container, html) {
+    // Browsers never execute <script> tags that arrive via innerHTML
+    // assignment — that was silently killing the calculator's live-recompute
+    // listeners and the Save button's click handler every time this AJAX
+    // partial loaded. Re-creating each <script> node forces it to run.
+    container.innerHTML = html;
+    Array.from(container.querySelectorAll('script')).forEach(function (oldScript) {
+        var newScript = document.createElement('script');
+        Array.from(oldScript.attributes).forEach(function (attr) {
+            newScript.setAttribute(attr.name, attr.value);
+        });
+        newScript.textContent = oldScript.textContent;
+        oldScript.parentNode.replaceChild(newScript, oldScript);
+    });
+}
+
+function openCalculator(cycleId, staffId, employeeName) {
+    document.getElementById('calculatorModalLabel').innerHTML =
+        '<i class="ri-money-rupee-circle-line icon me-2"></i>Pay Calculator — ' + employeeName;
+    var body = document.getElementById('calculatorModalBody');
+    body.innerHTML = '<div class="text-center py-4"><div class="spinner-border" role="status"><span class="visually-hidden">Loading...</span></div></div>';
+    new bootstrap.Modal(document.getElementById('calculatorModal')).show();
+
+    fetch(`/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate`)
+        .then(function (r) { return r.text(); })
+        .then(function (html) { setInnerHtmlAndRunScripts(body, html); })
+        .catch(function (err) {
+            console.error('Error loading calculator:', err);
+            body.innerHTML = '<div class="alert alert-danger">Error loading the calculator. Please try again.</div>';
+        });
+}
+
+var CYCLE_ID = '{{ cycle.id }}';
+var LOCATION_FILTER = '{{ location_filter or "" }}';
+
+function refreshCycleContent() {
+    // Re-fetches the banner/stats/employee-list partial and swaps it in
+    // place — used after an individual Save so the page reflects the new
+    // state live, with no full-page reload. Carries the active Location
+    // filter through so refreshed rows' View links still restore it
+    // correctly.
+    var url = `/payroll/payroll-cycles/${CYCLE_ID}/content?origin=cycle_detail` + (LOCATION_FILTER ? `&location=${LOCATION_FILTER}` : '');
+    return fetch(url)
+        .then(function (r) { return r.text(); })
+        .then(function (html) {
+            document.getElementById('cycleContent').innerHTML = html;
+        })
+        .catch(function (err) { console.error('Error refreshing cycle content:', err); });
+}
+window.refreshCycleContent = refreshCycleContent;
+</script>
+{% endblock %}

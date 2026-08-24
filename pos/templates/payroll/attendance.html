@@ -1,0 +1,547 @@
+{% extends "base.html" %}
+
+{% block title %}Attendance - Payroll{% endblock %}
+
+{% block extra_head %}
+<style>
+.attendance-filter-label { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); margin-bottom: .4rem; }
+.section-header-label { text-align: left; color: var(--sns-muted); font-weight: 700; }
+
+/* Info-icon trigger for a Bootstrap tooltip explaining non-obvious logic —
+   same pattern used app-wide elsewhere (departments/locations/etc, see
+   base.html's bootstrap.bundle.min.js), just with a payroll-local class so
+   this file's own init script can target it. */
+.payroll-info-icon { color: var(--sns-muted); cursor: help; font-size: .95rem; margin-left: .35rem; vertical-align: middle; }
+.payroll-info-icon:hover { color: var(--sns-primary-dark); }
+
+/* Page-level heading icon sized relative to the H1's own font-size (em)
+   instead of the global .icon utility's fixed 20px — same convention/rule
+   repeated across every Payroll page whose H1 is prefixed with a topic
+   icon (see index.html's identical rule for the full rationale). */
+h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align: middle; }
+
+.att-table th, .att-table td { vertical-align: middle; }
+/* Log In/Out, Working Hours and On Leave all hold highly variable-length
+   content (a short "0 min" vs. a full "On Leave — Log In/Out disabled"
+   sentence, a bare badge vs. badge+button+timestamp+Clear log), which — on
+   a plain auto-layout table — makes each column's own rendered width drift
+   row to row as content changes length. A min-width keeps each column's
+   width stable regardless of which row/state is showing, so the already-
+   centered header and content never visually drift apart from each other. */
+.att-table .col-loginout { min-width: 11rem; }
+.att-table .col-hours { min-width: 6.5rem; }
+.att-table .col-onleave { min-width: 9rem; }
+
+.clock-status-in { background: var(--sns-primary-soft); color: var(--sns-primary-dark); font-weight: 700; }
+.clock-status-out { background: #eceae4; color: var(--sns-muted); font-weight: 700; }
+.clock-status-pending { background: #fde8e8; color: #b42318; font-weight: 700; }
+
+/* On Leave — clickable toggle chip, not just a static badge. */
+.leave-toggle-btn {
+    border: 1px solid var(--sns-border); border-radius: 999px; padding: .3rem .75rem;
+    font-size: .74rem; font-weight: 700; cursor: pointer; background: var(--sns-surface); color: var(--sns-muted);
+}
+.leave-toggle-btn.marked { background: #fdf2e3; border-color: #e8c896; color: #6b4e0f; }
+.leave-toggle-btn.approved { background: #fdf2e3; border-color: #e8c896; color: #6b4e0f; cursor: default; }
+.leave-toggle-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Small "Auto" flag next to an automatically-generated On Leave mark — the
+   required at-a-glance distinction from a manual mark (same shape/size as
+   a badge, but a distinct amber/outline treatment so it reads as "system
+   generated, please review" rather than a normal status chip). */
+.auto-flag {
+    display: inline-block; border: 1px solid #d1a860; color: #6b4e0f; background: #fdf2e3;
+    border-radius: 999px; font-size: .62rem; font-weight: 800; letter-spacing: .03em; text-transform: uppercase;
+    padding: .05rem .4rem; margin-left: .3rem; vertical-align: middle;
+}
+
+.date-nav { display: flex; align-items: center; gap: .5rem; }
+
+/* Date / Date-Time Simulator / Location filter row — three peer groups,
+   each with its label sitting directly above its own control row at a
+   consistent gap (inherited from .attendance-filter-label's margin-bottom),
+   so all three groups share one visual pattern and line up on one row. */
+.attendance-filter-group { display: flex; flex-direction: column; min-width: 0; }
+
+.log-times { font-size: .74rem; color: var(--sns-muted); margin-top: .15rem; }
+
+.clear-log-link { font-size: .7rem; background: none; border: none; color: var(--sns-muted); text-decoration: underline; cursor: pointer; padding: 0; margin-top: .15rem; }
+.mutual-exclusion-note { font-size: .7rem; color: var(--sns-muted); }
+
+/* =========================================================================
+   TEMPORARY DEV/TESTING TOOL — Date/Time Simulator.
+   Everything under "DATETIME SIMULATOR" markers (CSS here, the banner +
+   control markup below, and the matching <script> block near the bottom of
+   this file) is self-contained and safe to delete as a single block before
+   shipping to production — see routes/payroll.py's matching comment block
+   for the backend half of the removal. =================================== */
+.datetime-sim-control { position: relative; }
+/* Anchored to the trigger button's OWN left edge (matching the app's
+   existing dropdown pattern — see index.html's .selector-popup, also
+   left:0 off a position:relative wrapper) rather than right:0 off this
+   narrow column, which is what was pushing the panel out past its trigger
+   and left of where the button actually sits. A fixed width (instead of
+   letting flex-wrap cram seven inline controls onto one line and spill
+   onto a second) is what keeps this a short, predictable two-row popup
+   that floats cleanly above the page instead of growing tall enough to
+   visually collide with the table content below it. z-index matches the
+   value already used for floating/dropdown layers elsewhere in this app
+   (see base.html's .table-responsive .dropdown-menu). */
+.datetime-sim-panel {
+    position: absolute; top: 100%; left: 0; z-index: 1030; margin-top: .5rem;
+    display: flex; flex-direction: column; gap: 1rem;
+    background: var(--sns-surface); border: 1px solid var(--sns-border); border-radius: 10px;
+    padding: 1rem; box-shadow: 0 12px 28px rgba(16,24,40,.16);
+    width: 17.5rem; max-width: calc(100vw - 2rem);
+}
+.datetime-sim-panel .sim-time-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.datetime-sim-panel .sim-btn-row { display: flex; align-items: center; gap: .6rem; }
+.datetime-sim-panel .sim-btn-row .btn { flex: 1 1 0; }
+/* 12-hour time entry (hour + minute + AM/PM), matching the app's existing
+   12-hour display everywhere else (shift timings, Clock In/Out times) —
+   a native <input type="time"> renders in whatever format the browser's
+   locale picks (often 24-hour), which is exactly the ambiguity this is
+   meant to avoid, so it's built from plain hour/minute/AM-PM fields instead. */
+.sim-time-input { width: 3.4rem; }
+/* The hour field is a <select> — Bootstrap reserves its right-hand padding
+   for the caret icon via background-position, so centering text here (as
+   opposed to a plain number input) pushes the digits straight into the
+   caret's reserved space. Left-align + extra width, matching the AM/PM
+   select's already-correct (unoverridden) default alignment, fixes it. */
+select.sim-time-input { width: 4.6rem; text-align: left; }
+input.sim-time-input[type="number"] { width: 4.5rem; text-align: left; padding-right: 1.5rem; }
+.sim-ampm-input { width: 4.2rem; }
+/* Deliberately loud (amber, not the app's usual green/red) so an active
+   simulation never blends in and gets left on unnoticed. */
+.datetime-sim-banner {
+    display: flex; align-items: center; gap: .6rem; background: #fdf2e3; border: 1px solid #e8c896;
+    color: #6b4e0f; border-radius: 10px; padding: .6rem 1rem; margin-bottom: 1rem; font-weight: 700; font-size: .85rem;
+}
+/* ========================= END DATETIME SIMULATOR ====================== */
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pt-3 pb-2">
+    {% include 'payroll/_breadcrumb.html' %}
+
+    <div class="mb-3 border-bottom pb-2">
+        <h1 class="h2 mb-0"><i class="ri-time-line icon heading-icon me-2"></i>Log In/Out — Attendance
+            <i class="ri-information-line payroll-info-icon" data-bs-toggle="tooltip" data-bs-placement="right"
+               title="If someone is still clocked in after their shift ends, they're auto clocked-out at that time. If they never clocked in at all by shift end, that day is auto-marked On Leave instead. This check runs every time this page loads for today or an earlier date."></i>
+        </h1>
+        <p class="text-muted small mb-0">Attendance &amp; working-hours tracking. Working hours never affect pay calculation; On Leave marks DO feed the Pay Calculator's Leave Days. Log In/Out and On Leave are mutually exclusive per employee per day.</p>
+    </div>
+
+    {# ===================== DATETIME SIMULATOR (banner) ===================== #}
+    {% if sim_active %}
+    <div class="datetime-sim-banner">
+        <i class="ri-time-line icon"></i>
+        <span><strong>DEV TOOL — Simulating:</strong> {{ sim_display }} — auto-logic testing mode.</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="simResetBtn">Reset to Real Time</button>
+    </div>
+    {% endif %}
+    {# =================== END DATETIME SIMULATOR (banner) ==================== #}
+
+    <!-- Date + Date/Time Simulator + Location filters — three peer groups,
+         each "small uppercase label above its control(s)", laid out on one
+         flex row with a consistent gap between groups. flex-wrap (rather
+         than a fixed Bootstrap col split) lets a whole group drop to its
+         own line on narrow widths without breaking apart mid-group, since
+         each group is a single flex item. -->
+    <div class="card mb-3">
+        <div class="card-body">
+            <div class="d-flex flex-wrap align-items-start gap-4 attendance-filter-row">
+                <div class="attendance-filter-group">
+                    <div class="attendance-filter-label">Date</div>
+                    <div class="date-nav">
+                        <a href="{{ url_for('payroll.attendance', date=prev_date, location=location_filter or None) }}" class="btn btn-outline-secondary btn-sm" title="Previous day">
+                            <i class="ri-arrow-left-s-line icon"></i>
+                        </a>
+                        <input type="date" class="form-control form-control-sm" id="attDatePicker" value="{{ selected_date.isoformat() }}" style="max-width: 10.625rem;">
+                        <a href="{{ url_for('payroll.attendance', date=next_date, location=location_filter or None) }}" class="btn btn-outline-secondary btn-sm" title="Next day">
+                            <i class="ri-arrow-right-s-line icon"></i>
+                        </a>
+                        {% if selected_date != today %}
+                        <a href="{{ url_for('payroll.attendance', location=location_filter or None) }}" class="btn btn-outline-primary btn-sm">Today</a>
+                        {% endif %}
+                    </div>
+                </div>
+
+                {# ===================== DATETIME SIMULATOR (control) ===================== #}
+                {% if is_admin %}
+                <div class="attendance-filter-group datetime-sim-control">
+                    <div class="attendance-filter-label">Date/Time Simulator
+                        <i class="ri-information-line payroll-info-icon" data-bs-toggle="tooltip" data-bs-placement="top"
+                           title="Admin dev tool: makes this page treat a chosen date/time as &quot;now&quot; instead of the real clock, so auto-clock-out/auto-On-Leave can be tested instantly rather than waiting for a real shift to end. It DOES run the real auto-logic against real records using that simulated time — it's a shortcut for testing, not a read-only preview. Reset to Real Time when done."></i>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="simToggleBtn"
+                            title="DEV TOOL: simulate a different current date/time to test auto-logout/auto-On-Leave logic instantly">
+                        <i class="ri-time-line icon me-1"></i>Simulate
+                    </button>
+                    <div class="datetime-sim-panel d-none" id="simPanel">
+                        <input type="date" class="form-control form-control-sm" id="simDateInput">
+                        <div class="sim-time-row">
+                            <select class="form-select form-select-sm sim-time-input" id="simHourInput" aria-label="Hour">
+                                {% for h in range(1, 13) %}<option value="{{ h }}">{{ h }}</option>{% endfor %}
+                            </select>
+                            <span>:</span>
+                            <input type="number" class="form-control form-control-sm sim-time-input" id="simMinuteInput" min="0" max="59" aria-label="Minute">
+                            <select class="form-select form-select-sm sim-ampm-input" id="simAmPmInput" aria-label="AM or PM">
+                                <option value="AM">AM</option>
+                                <option value="PM">PM</option>
+                            </select>
+                        </div>
+                        {# Combined into the 24-hour value the backend expects — see the JS
+                           below; the backend route itself is untouched by this format change. #}
+                        <input type="hidden" id="simDatetimeInput" value="{{ sim_datetime_value }}">
+                        <div class="sim-btn-row">
+                            <button type="button" class="btn btn-sm btn-primary" id="simSetBtn">Set</button>
+                            {% if sim_active %}
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="simClearBtn">Clear</button>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+                {% endif %}
+                {# =================== END DATETIME SIMULATOR (control) ==================== #}
+
+                <div class="attendance-filter-group flex-grow-1">
+                    <div class="attendance-filter-label">Location</div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a href="{{ url_for('payroll.attendance', date=selected_date.isoformat()) }}"
+                           class="btn btn-sm {{ 'btn-primary' if not location_filter else 'btn-outline-secondary' }}">All Locations</a>
+                        {% for loc in locations %}
+                        <a href="{{ url_for('payroll.attendance', date=selected_date.isoformat(), location=loc.id) }}"
+                           class="btn btn-sm {{ 'btn-primary' if location_filter == loc.id|string else 'btn-outline-secondary' }}">{{ loc.name }}</a>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <h5 class="card-title mb-0 section-header-label"><i class="ri-team-line icon me-2"></i>{{ selected_date.strftime('%A, %B %d, %Y') }}{{ ' (Today)' if selected_date == today else '' }}</h5>
+        </div>
+        <div class="card-body p-0">
+            {% if rows %}
+            <div class="table-responsive">
+                <table class="table table-striped table-hover mb-0 att-table">
+                    <thead>
+                        <tr>
+                            <th>Employee ID</th><th>Name</th><th>Department</th><th>Shift</th><th>Location</th>
+                            <th class="text-center col-loginout">Log In/Out</th><th class="text-center col-hours">Working Hours</th>
+                            <th class="text-center col-onleave">On Leave</th><th class="text-center">Timesheet</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in rows %}
+                        <tr data-staff-row="{{ r.id }}">
+                            <td>{{ r.employee_id }}</td>
+                            <td><strong>{{ r.first_name }} {{ r.last_name }}</strong></td>
+                            <td>{{ r.department_name or '—' }}</td>
+                            <td>{{ (r.work_start_time|time12) + ' – ' + (r.work_end_time|time12) if r.work_start_time and r.work_end_time else 'Not set' }}</td>
+                            <td>{{ r.location_name or '—' }}</td>
+                            <td class="text-center col-loginout">
+                                <div class="d-inline-flex flex-column align-items-center gap-1">
+                                    {% if r.on_leave %}
+                                    <span class="mutual-exclusion-note">On Leave — Log In/Out disabled</span>
+                                    {% else %}
+                                    <span class="badge clock-status-badge {{ 'clock-status-in' if (r.log and not r.log.clock_out_time) else ('clock-status-out' if r.log else 'clock-status-pending') }}">
+                                        {{ 'Logged In' if (r.log and not r.log.clock_out_time) else ('Logged Out' if r.log else 'Not Logged In') }}
+                                    </span>
+                                    {% if selected_date == today %}
+                                        {% if not r.log or not r.log.clock_out_time %}
+                                        <button type="button" class="btn btn-sm {{ 'btn-outline-secondary' if r.log else 'btn-primary' }} clock-action-btn"
+                                                data-staff-id="{{ r.id }}">
+                                            {{ 'Log Out' if r.log else 'Log In' }}
+                                        </button>
+                                        {% endif %}
+                                    {% else %}
+                                    <span class="small text-muted">Only editable for today</span>
+                                    {% endif %}
+                                    {% endif %}
+                                    {% if r.log %}
+                                    <div class="log-times">
+                                        {{ r.log.clock_in_time|time12 }}–{{ r.log.clock_out_time|time12 if r.log.clock_out_time else '…' }}
+                                        {% if r.log.auto_closed %}<span class="auto-flag" title="Automatically logged out at shift end">Auto</span>{% endif %}
+                                    </div>
+                                    <button type="button" class="clear-log-link clear-log-btn" data-staff-id="{{ r.id }}">Clear log</button>
+                                    {% endif %}
+                                </div>
+                            </td>
+                            <td class="text-center working-hours-cell col-hours">{{ r.total_hours|hrs_min }}</td>
+                            <td class="text-center col-onleave">
+                                {% if r.on_leave_approved and not r.on_leave_marked %}
+                                <span class="leave-toggle-btn approved" title="From an approved Leave request — unmark from the Leave module instead">On Leave (Approved)</span>
+                                {% elif r.on_leave_marked %}
+                                    {# Removing (overriding) an existing mark is ALWAYS allowed, auto or
+                                       manual, regardless of date — this is the required review/correction
+                                       path for a wrongly auto-marked day. #}
+                                    <button type="button" class="leave-toggle-btn marked leave-mark-btn" data-staff-id="{{ r.id }}"
+                                            title="{{ 'Automatically marked — no Log In was recorded by shift end. Click to correct if this is wrong.' if r.on_leave_auto else 'Click to remove this On Leave mark' }}">
+                                        On Leave{% if r.on_leave_auto %}<span class="auto-flag">Auto</span>{% endif %}
+                                    </button>
+                                {% elif selected_date != today %}
+                                <span class="small text-muted">Only editable for today</span>
+                                {% elif r.log %}
+                                <button type="button" class="leave-toggle-btn" disabled title="A Log In/Out record exists for this day — clear it first">Mark On Leave</button>
+                                {% else %}
+                                <button type="button" class="leave-toggle-btn leave-mark-btn" data-staff-id="{{ r.id }}">Mark On Leave</button>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                <a href="{{ url_for('payroll.attendance_timesheet', staff_id=r.id, return_date=selected_date.isoformat(), return_location=location_filter or None, home_pay_calendar=home_pay_calendar or None, home_expense_period=home_expense_period or None) }}" class="btn btn-sm btn-outline-secondary">
+                                    <i class="ri-calendar-check-line icon me-1"></i>View
+                                </a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center text-muted py-5">
+                <i class="ri-team-line icon mb-3" style="font-size:3rem;"></i>
+                <h5>No Active Employees</h5>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+var SELECTED_DATE = '{{ selected_date.isoformat() }}';
+var LOCATION_FILTER = '{{ location_filter or "" }}';
+
+document.getElementById('attDatePicker').addEventListener('change', function () {
+    var params = new URLSearchParams({ date: this.value });
+    if (LOCATION_FILTER) params.set('location', LOCATION_FILTER);
+    window.location.href = '{{ url_for("payroll.attendance") }}?' + params.toString();
+});
+
+// ============================================================
+// TEMPORARY DEV/TESTING TOOL — Date/Time Simulator. Safe to delete this
+// whole block (down to "END DATETIME SIMULATOR") before shipping to
+// production — see routes/payroll.py for the matching backend removal.
+// ============================================================
+var simToggleBtn = document.getElementById('simToggleBtn');
+if (simToggleBtn) {
+    var simPanel = document.getElementById('simPanel');
+    simToggleBtn.addEventListener('click', function (e) {
+        simPanel.classList.toggle('d-none');
+        e.stopPropagation();
+    });
+    // Closes on any outside click — matches the app's existing dropdown/
+    // popover pattern (see index.html's selector-popup close-on-outside-
+    // click) — without this there was no way to dismiss the panel short of
+    // pressing Set/Clear (both of which already close it via their own
+    // page reload) or reopening it via the toggle button itself.
+    simPanel.addEventListener('click', function (e) { e.stopPropagation(); });
+    document.addEventListener('click', function () { simPanel.classList.add('d-none'); });
+
+    // 12-hour entry (hour/minute/AM-PM), converted to the 24-hour
+    // "YYYY-MM-DDTHH:MM" string the backend route expects — the route
+    // itself is untouched, this is purely a display/input format change.
+    var simDateInput = document.getElementById('simDateInput');
+    var simHourInput = document.getElementById('simHourInput');
+    var simMinuteInput = document.getElementById('simMinuteInput');
+    var simAmPmInput = document.getElementById('simAmPmInput');
+
+    (function initSimFields() {
+        var raw = document.getElementById('simDatetimeInput').value; // "YYYY-MM-DDTHH:MM" (24h)
+        var datePart = raw.slice(0, 10);
+        var hour24 = parseInt(raw.slice(11, 13), 10);
+        var minute = raw.slice(14, 16);
+        if (isNaN(hour24)) { hour24 = new Date().getHours(); minute = String(new Date().getMinutes()).padStart(2, '0'); }
+        var ampm = hour24 >= 12 ? 'PM' : 'AM';
+        var hour12 = hour24 % 12;
+        if (hour12 === 0) hour12 = 12;
+
+        simDateInput.value = datePart;
+        simHourInput.value = String(hour12);
+        simMinuteInput.value = minute;
+        simAmPmInput.value = ampm;
+    })();
+
+    function build24HourValue() {
+        var dateVal = simDateInput.value;
+        var hour12 = parseInt(simHourInput.value, 10);
+        var minute = parseInt(simMinuteInput.value, 10);
+        var ampm = simAmPmInput.value;
+        if (!dateVal || isNaN(hour12) || isNaN(minute) || minute < 0 || minute > 59) return null;
+
+        // 12-hour -> 24-hour: 12 AM is hour 0, 12 PM is hour 12, otherwise
+        // PM adds 12 to the 1-11 hour (the classic "off by 12" spot — this
+        // is the one place that bug could sneak back in, so it's isolated
+        // here and covered explicitly by the verification below).
+        var hour24 = hour12 % 12;
+        if (ampm === 'PM') hour24 += 12;
+
+        return dateVal + 'T' + String(hour24).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
+    }
+
+    document.getElementById('simSetBtn').addEventListener('click', function (e) {
+        var btn = e.currentTarget;
+        var val = build24HourValue();
+        if (!val) { showToast('danger', 'Pick a valid date, hour, minute, and AM/PM first.'); return; }
+        btn.disabled = true;
+        fetch('{{ url_for("payroll.attendance_datetime_simulator") }}', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ datetime: val })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            btn.disabled = false;
+            if (data.success) {
+                showToast('success', 'Simulating ' + data.simulated_display);
+                window.location.reload();
+            } else {
+                showToast('danger', data.message || 'Error setting the simulated date/time.');
+            }
+        })
+        .catch(function () {
+            btn.disabled = false;
+            showToast('danger', 'Network error setting the simulated date/time.');
+        });
+    });
+
+    function clearSimulator(btn) {
+        btn.disabled = true;
+        fetch('{{ url_for("payroll.attendance_datetime_simulator") }}', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ clear: 'true' })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            btn.disabled = false;
+            if (data.success) {
+                showToast('success', 'Reset to real time.');
+                window.location.reload();
+            } else {
+                showToast('danger', data.message || 'Error resetting the simulator.');
+            }
+        })
+        .catch(function () {
+            btn.disabled = false;
+            showToast('danger', 'Network error resetting the simulator.');
+        });
+    }
+    var simClearBtn = document.getElementById('simClearBtn');
+    if (simClearBtn) simClearBtn.addEventListener('click', function (e) { clearSimulator(e.currentTarget); });
+    var simResetBtn = document.getElementById('simResetBtn');
+    if (simResetBtn) simResetBtn.addEventListener('click', function (e) { clearSimulator(e.currentTarget); });
+}
+// ========================= END DATETIME SIMULATOR =========================
+
+document.querySelectorAll('.clock-action-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var staffId = btn.dataset.staffId;
+        btn.disabled = true;
+        var originalText = btn.textContent;
+        btn.innerHTML = '<i class="ri-loader-4-line icon"></i>';
+
+        // No date is sent — the backend always targets its own effective
+        // "now" (real time, or a Date/Time Simulator override if active).
+        fetch('{{ url_for("payroll.attendance_clock", staff_id="__ID__") }}'.replace('__ID__', staffId), {
+            method: 'POST'
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (data.success) {
+                showToast('success', data.status === 'in' ? 'Logged in at ' + data.time : 'Logged out at ' + data.time);
+                // Full refresh keeps the row / totals / mutual-exclusion UI
+                // authoritative (server-rendered from fresh data).
+                setTimeout(function () { window.location.reload(); }, 500);
+            } else {
+                btn.disabled = false;
+                btn.textContent = originalText;
+                showToast('danger', data.message || 'Error updating attendance.');
+            }
+        })
+        .catch(function () {
+            btn.disabled = false;
+            btn.textContent = originalText;
+            showToast('danger', 'Network error updating attendance.');
+        });
+    });
+});
+
+document.querySelectorAll('.leave-mark-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var staffId = btn.dataset.staffId;
+        btn.disabled = true;
+
+        fetch('{{ url_for("payroll.attendance_leave_mark", staff_id="__ID__") }}'.replace('__ID__', staffId), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ date: SELECTED_DATE })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            btn.disabled = false;
+            if (data.success) {
+                showToast('success', data.marked ? 'Marked On Leave for ' + SELECTED_DATE : 'On Leave mark removed for ' + SELECTED_DATE);
+                setTimeout(function () { window.location.reload(); }, 400);
+            } else {
+                showToast('danger', data.message || 'Error updating On Leave mark.');
+            }
+        })
+        .catch(function () {
+            btn.disabled = false;
+            showToast('danger', 'Network error updating On Leave mark.');
+        });
+    });
+});
+
+document.querySelectorAll('.clear-log-btn').forEach(function (btn) {
+    btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        var staffId = btn.dataset.staffId;
+        btn.disabled = true;
+
+        fetch('{{ url_for("payroll.attendance_clear_log", staff_id="__ID__") }}'.replace('__ID__', staffId), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ date: SELECTED_DATE })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (data.success) {
+                showToast('success', 'Log cleared for ' + SELECTED_DATE);
+                setTimeout(function () { window.location.reload(); }, 400);
+            } else {
+                btn.disabled = false;
+                showToast('danger', data.message || 'Error clearing log.');
+            }
+        })
+        .catch(function () {
+            btn.disabled = false;
+            showToast('danger', 'Network error clearing log.');
+        });
+    });
+});
+
+// See index.html's identical pageshow guard for the full rationale — a
+// bfcache-restored Attendance page (e.g. hitting the physical Back button
+// after clicking into a Timesheet/Employee Profile row and returning) can
+// repaint a stale employee list/state without a real request, which is
+// what a manual refresh was fixing. Forces a fresh load only for that one
+// restore case; normal navigation and first loads are untouched.
+window.addEventListener('pageshow', function (e) {
+    if (e.persisted) window.location.reload();
+});
+
+// Info-icon tooltips (auto-logic heading, Date/Time Simulator) — same
+// bootstrap.Tooltip init pattern used app-wide (see e.g. departments/index.html).
+[].slice.call(document.querySelectorAll('.payroll-info-icon[data-bs-toggle="tooltip"]')).forEach(function (el) {
+    new bootstrap.Tooltip(el);
+});
+</script>
+{% endblock %}

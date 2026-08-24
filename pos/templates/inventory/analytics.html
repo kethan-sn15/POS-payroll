@@ -1,0 +1,885 @@
+{% extends "base.html" %}
+{% block title %}Sales Analytics{% endblock %}
+
+{% block extra_head %}
+<style>
+.drill-card { cursor: pointer; transition: box-shadow .15s ease; }
+.drill-card:hover { box-shadow: 0 6px 18px rgba(16,24,40,.12); }
+.drill-card:focus-visible { outline: 2px solid var(--sns-primary); outline-offset: 2px; }
+.drill-chevron { font-size: 22px; color: var(--sns-muted); transition: transform .2s ease; flex-shrink: 0; }
+.drill-card[aria-expanded="true"] .drill-chevron { transform: rotate(180deg); color: var(--sns-primary); }
+
+.drill-panel { max-height: 0; overflow: hidden; opacity: 0; transition: max-height .32s ease, opacity .25s ease; }
+.drill-panel.open { max-height: 1000px; opacity: 1; }
+
+.drill-list { display: flex; flex-direction: column; gap: .75rem; }
+.drill-item { display: flex; gap: .75rem; align-items: flex-start; }
+.drill-rank {
+    flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%;
+    background: var(--sns-primary-soft); color: var(--sns-primary-dark);
+    font-weight: 700; font-size: .8rem; display: flex; align-items: center; justify-content: center;
+    margin-top: 2px;
+}
+.drill-main { flex: 1; min-width: 0; }
+.drill-bar-track { height: 8px; border-radius: 6px; background: var(--sns-border); margin: .35rem 0 .2rem; overflow: hidden; }
+.drill-bar-fill { height: 100%; border-radius: 6px; background: var(--sns-primary); transition: width .4s ease; }
+
+.drill-skeleton { display: none; flex-direction: column; gap: .75rem; }
+.drill-skeleton.show { display: flex; }
+.drill-skeleton.show ~ .drill-content { display: none; }
+.skeleton-row {
+    height: 44px; border-radius: 10px;
+    background: linear-gradient(90deg, var(--sns-border) 25%, #f2f1eb 37%, var(--sns-border) 63%);
+    background-size: 400% 100%; animation: sns-shimmer 1.2s ease-in-out infinite;
+}
+@keyframes sns-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+
+/* Item rows (Top Items by Revenue / Quantity) + their nested location drill-down */
+.item-row { cursor: pointer; border-radius: 10px; padding: .4rem .5rem; margin: -.4rem -.5rem 0; transition: background-color .15s ease; }
+.item-row:hover { background: var(--sns-primary-soft); }
+.item-row:focus-visible { outline: 2px solid var(--sns-primary); outline-offset: 2px; }
+.item-chevron { font-size: 18px; }
+.item-row[aria-expanded="true"] .item-chevron { transform: rotate(180deg); color: var(--sns-primary); }
+
+/* Same max-height/opacity transition + timing as .drill-panel, one level deeper. */
+.item-breakdown { max-height: 0; overflow: hidden; opacity: 0; transition: max-height .32s ease, opacity .25s ease; margin-left: 2.25rem; }
+.item-breakdown.open { max-height: 600px; opacity: 1; margin-top: .5rem; margin-bottom: .25rem; }
+.item-breakdown-inner { border-left: 2px solid var(--sns-border); padding-left: .75rem; }
+.item-breakdown-title { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); margin-bottom: .5rem; }
+.item-breakdown .drill-rank { width: 20px; height: 20px; font-size: .68rem; }
+
+@media (max-width: 575.98px) {
+    .item-breakdown { margin-left: 1rem; }
+}
+
+/* Quick range chips — active state, scoped to this page's copy only */
+.date-preset.active { background: var(--sns-primary); border-color: var(--sns-primary); color: #fff; }
+
+/* Payment-method donut hover boxes — dedicated column beside the chart (Fix 3),
+   not an overlay on top of it. Default totals and hover boxes are crossfaded
+   absolutely-stacked children of the same sized column so swapping is instant
+   without a layout jump; falls back to normal stacked flow on narrow screens. */
+.pay-right-col { position: relative; min-height: 168px; }
+.pay-default-info, .pay-hover-boxes {
+    transition: opacity .18s ease;
+}
+.pay-default-info.hide { opacity: 0; visibility: hidden; position: absolute; inset: 0; }
+.pay-hover-boxes {
+    display: flex; flex-direction: column; gap: .5rem;
+    opacity: 0; visibility: hidden; position: absolute; inset: 0;
+    overflow-y: auto; max-height: 220px; padding-right: .25rem;
+}
+.pay-hover-boxes.show { opacity: 1; visibility: visible; }
+.pay-hover-box { color: #fff; border-radius: 10px; padding: .55rem .75rem; font-size: .78rem; line-height: 1.4; box-shadow: 0 4px 10px rgba(0,0,0,.15); flex-shrink: 0; }
+.pay-hover-box .phb-name { font-weight: 700; font-size: .85rem; margin-bottom: .1rem; }
+.pay-hover-box.phb-cash { background: rgba(42,120,214,.94); }
+.pay-hover-box.phb-phonepe { background: rgba(235,104,52,.94); }
+
+@media (max-width: 575.98px) {
+    /* Not enough horizontal room on phones: stack full-width below the chart
+       instead of a side column. */
+    .pay-right-col { min-height: 0; }
+    .pay-default-info.hide, .pay-hover-boxes { position: static; }
+}
+
+/* Item Sales Breakdown card — gallery grid of item tiles (Fix 2), replacing
+   the old flat list. auto-fill naturally drops to fewer columns on narrower
+   screens without extra breakpoints. */
+.item-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
+.item-tile { border: 1px solid var(--sns-border); border-radius: 14px; padding: .9rem 1rem; background: var(--sns-surface); box-shadow: 0 1px 2px rgba(16,24,40,.04); }
+.item-tile-extra { display: none; }
+.item-tile-name { font-weight: 700; font-size: .95rem; color: var(--sns-ink); margin-bottom: .25rem; }
+.item-tile-revenue { font-weight: 700; font-size: 1.3rem; color: var(--sns-primary); margin-bottom: .15rem; }
+.item-tile-meta { font-size: .78rem; color: var(--sns-muted); margin-bottom: .5rem; }
+.item-tile-no-sales { font-size: .78rem; color: var(--sns-muted); font-style: italic; }
+.item-tile-loc-toggle {
+    display: flex; align-items: center; gap: .25rem;
+    background: transparent; border: none; padding: 0;
+    font-size: .78rem; font-weight: 600; color: var(--sns-primary); cursor: pointer;
+}
+.item-tile-loc-toggle .icon { font-size: 16px; transition: transform .2s ease; }
+.item-tile-loc-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.item-tile-locations {
+    max-height: 0; overflow: hidden; opacity: 0;
+    transition: max-height .32s ease, opacity .25s ease;
+}
+.item-tile-locations.open { max-height: 300px; opacity: 1; margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--sns-border); overflow-y: auto; }
+.item-tile-loc-row { display: flex; justify-content: space-between; font-size: .78rem; color: var(--sns-ink-soft); padding: .2rem 0; }
+
+@media (max-width: 575.98px) {
+    .item-grid { grid-template-columns: 1fr; }
+}
+</style>
+{% endblock %}
+
+{% macro item_row(r, rank, max_val, metric_key) %}
+<div class="item-row-wrap">
+    <div class="drill-item item-row" role="button" tabindex="0" aria-expanded="false" data-item-name="{{ r.item_name }}">
+        <div class="drill-rank">{{ rank }}</div>
+        <div class="drill-main">
+            <div class="d-flex justify-content-between align-items-center gap-2">
+                <span class="fw-semibold">{{ r.item_name }}</span>
+                <i class="ri-arrow-down-s-line icon drill-chevron item-chevron" aria-hidden="true"></i>
+            </div>
+            <div class="drill-bar-track"><div class="drill-bar-fill" style="width: {{ ((r[metric_key]) / max_val * 100) if max_val else 0 }}%;"></div></div>
+            <div class="d-flex justify-content-between small text-muted">
+                <span>₹{{ '{:,.2f}'.format(r.revenue) }}</span>
+                <span>{{ r.quantity }} sold</span>
+            </div>
+        </div>
+    </div>
+    <div class="item-breakdown" aria-hidden="true"></div>
+</div>
+{% endmacro %}
+
+{% block content %}
+{% set total = stats.total_revenue or 0 %}
+{% set cash_pct = (stats.cash_revenue / total * 100) if total else 0 %}
+{% set ppe_pct = (stats.phonepe_revenue / total * 100) if total else 0 %}
+<div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <h1 class="h2"><i class="ri-line-chart-line icon me-2"></i>Sales Analytics</h1>
+</div>
+
+<p class="text-muted small mb-3">Sale revenue for the selected period. Revenue counts every order that is not cancelled, matching the Orders page. This view is read-only.</p>
+
+<!-- Filters -->
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="d-flex flex-wrap gap-2 mb-3">
+            <span class="text-muted small align-self-center me-1">Quick range:</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary date-preset" data-preset="today">Today</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary date-preset" data-preset="yesterday">Yesterday</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary date-preset" data-preset="week">Last 7 Days</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary date-preset" data-preset="month">Last 1 Month</button>
+        </div>
+        <form method="GET" class="row g-2 align-items-end">
+            <div class="col-6 col-md-3">
+                <label for="date_from" class="form-label">From</label>
+                <input type="date" id="date_from" name="date_from" class="form-control" value="{{ date_from }}">
+            </div>
+            <div class="col-6 col-md-3">
+                <label for="date_to" class="form-label">To</label>
+                <input type="date" id="date_to" name="date_to" class="form-control" value="{{ date_to }}">
+            </div>
+            <div class="col-12 col-md-3">
+                <label for="location" class="form-label">Location</label>
+                <select id="location" name="location" class="form-select">
+                    <option value="">All Locations</option>
+                    {% for loc in locations %}
+                    <option value="{{ loc.id }}" {% if location_filter == loc.id|string %}selected{% endif %}>{{ loc.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-12 col-md-3">
+                <button type="submit" class="btn btn-primary w-100"><i class="ri-search-line icon me-1"></i>Apply</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Hero stat tiles -->
+<div class="row g-3 mb-3">
+    <div class="col-12 col-md-4">
+        <div class="card h-100 border-start border-4 border-success drill-card" id="revenueCard"
+             role="button" tabindex="0" aria-expanded="false" aria-controls="revenuePanel">
+            <div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="text-muted small">Total Revenue</div>
+                    <div class="fs-3 fw-bold">₹{{ '{:,.2f}'.format(stats.total_revenue) }}</div>
+                </div>
+                <i class="ri-arrow-down-s-line icon drill-chevron" aria-hidden="true"></i>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4">
+        <div class="card h-100 border-start border-4 border-primary drill-card" id="ordersCard"
+             role="button" tabindex="0" aria-expanded="false" aria-controls="itemsPanel">
+            <div class="card-body py-3 d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="text-muted small">Orders</div>
+                    <div class="fs-3 fw-bold">{{ stats.total_orders }}</div>
+                </div>
+                <i class="ri-arrow-down-s-line icon drill-chevron" aria-hidden="true"></i>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4">
+        <div class="card h-100 border-start border-4 border-info">
+            <div class="card-body py-3">
+                <div class="text-muted small">Avg Order Value</div>
+                <div class="fs-3 fw-bold">₹{{ '{:,.2f}'.format(stats.avg_order_value) }}</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Drill-down panels: Revenue by Location (from Total Revenue) / Top Selling Items (from Orders) -->
+<div class="drill-panel" id="revenuePanel" aria-hidden="true">
+    <div class="card mb-3">
+        <div class="card-header"><h5 class="card-title mb-0"><i class="ri-store-2-line icon me-2"></i>Revenue by Location</h5></div>
+        <div class="card-body">
+            <div class="drill-skeleton">
+                {% for _ in range(4) %}<div class="skeleton-row"></div>{% endfor %}
+            </div>
+            <div class="drill-content">
+                {% if by_location %}
+                <div class="drill-list">
+                    {% for r in by_location %}
+                    <div class="drill-item">
+                        <div class="drill-rank">{{ loop.index }}</div>
+                        <div class="drill-main">
+                            <div class="d-flex justify-content-between align-items-baseline gap-2">
+                                <span class="fw-semibold">{{ r.location_name or 'Unknown' }}</span>
+                                <span class="fw-bold text-nowrap">₹{{ '{:,.2f}'.format(r.revenue|float) }}</span>
+                            </div>
+                            <div class="drill-bar-track"><div class="drill-bar-fill" style="width: {{ ((r.revenue|float) / max_location_revenue * 100) if max_location_revenue else 0 }}%;"></div></div>
+                            <div class="small text-muted">{{ r.orders }} order{{ 's' if r.orders != 1 else '' }}</div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="text-center text-muted py-4">No revenue recorded for this period.</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="drill-panel" id="itemsPanel" aria-hidden="true">
+    <div class="row g-3">
+        <div class="col-12 col-lg-6">
+            <div class="card mb-3 h-100">
+                <div class="card-header"><h5 class="card-title mb-0"><i class="ri-money-rupee-circle-line icon me-2"></i>Top Items by Revenue</h5></div>
+                <div class="card-body">
+                    <div class="drill-skeleton">
+                        {% for _ in range(4) %}<div class="skeleton-row"></div>{% endfor %}
+                    </div>
+                    <div class="drill-content">
+                        {% if top_items_revenue %}
+                        <div class="drill-list">
+                            {% for r in top_items_revenue %}{{ item_row(r, loop.index, max_item_revenue, 'revenue') }}{% endfor %}
+                        </div>
+                        {% else %}
+                        <div class="text-center text-muted py-4">No items sold in this period.</div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-lg-6">
+            <div class="card mb-3 h-100">
+                <div class="card-header"><h5 class="card-title mb-0"><i class="ri-stack-line icon me-2"></i>Top Items by Quantity Sold</h5></div>
+                <div class="card-body">
+                    <div class="drill-skeleton">
+                        {% for _ in range(4) %}<div class="skeleton-row"></div>{% endfor %}
+                    </div>
+                    <div class="drill-content">
+                        {% if top_items_quantity %}
+                        <div class="drill-list">
+                            {% for r in top_items_quantity %}{{ item_row(r, loop.index, max_item_quantity, 'quantity') }}{% endfor %}
+                        </div>
+                        {% else %}
+                        <div class="text-center text-muted py-4">No items sold in this period.</div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script id="item-location-data" type="application/json">{{ item_location_map|tojson }}</script>
+
+<!-- Daily revenue chart -->
+<div class="card mb-3">
+    <div class="card-header"><h5 class="card-title mb-0"><i class="ri-bar-chart-2-line icon me-2"></i>Daily Revenue</h5></div>
+    <div class="card-body">
+        {% if by_day %}
+        <div class="d-flex align-items-center gap-3 small text-muted mb-2">
+            <span class="d-inline-flex align-items-center gap-1"><span class="d-inline-block rounded-circle" style="width:10px;height:10px;background:#eb6834;"></span>Morning</span>
+            <span class="d-inline-flex align-items-center gap-1"><span class="d-inline-block rounded-circle" style="width:10px;height:10px;background:#2a78d6;"></span>Afternoon/Evening</span>
+        </div>
+        <div style="position:relative; height:280px;"><canvas id="dailyChart"></canvas></div>
+        <details class="mt-3">
+            <summary class="small text-muted" style="cursor:pointer;">Show as table</summary>
+            <div class="table-responsive mt-2">
+                <table class="table table-sm table-hover mb-0">
+                    <thead><tr><th>Date</th><th class="text-end">Orders</th><th class="text-end">Revenue</th></tr></thead>
+                    <tbody>
+                        {% for r in by_day %}
+                        <tr><td>{{ r.day }}</td><td class="text-end">{{ r.orders }}</td><td class="text-end fw-bold">₹{{ '{:,.2f}'.format(r.revenue|float) }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        {% else %}
+        <div class="text-center text-muted py-4">No sales in this period.</div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Hourly Sales Trend — opens when a Daily Revenue bar is clicked -->
+<div class="drill-panel" id="hourlyPanel" aria-hidden="true">
+    <div class="card mb-3">
+        <div class="card-header"><h5 class="card-title mb-0" id="hourlyPanelTitle"><i class="ri-time-line icon me-2"></i>Hourly Sales Trend</h5></div>
+        <div class="card-body">
+            <div class="drill-skeleton"><div class="skeleton-row" style="height:220px;"></div></div>
+            <div class="drill-content">
+                <div style="position:relative; height:240px;"><canvas id="hourlyChart"></canvas></div>
+                <div id="hourlyEmpty" class="text-center text-muted py-4" style="display:none;">No hourly data for this date.</div>
+            </div>
+        </div>
+    </div>
+</div>
+<script id="hourly-data" type="application/json">{{ hourly_map|tojson }}</script>
+
+<div class="row g-3">
+    <!-- Payment method split -->
+    <div class="col-12 col-lg-6">
+        <div class="card h-100">
+            <div class="card-header"><h5 class="card-title mb-0"><i class="ri-wallet-3-line icon me-2"></i>Payment Method</h5></div>
+            <div class="card-body">
+                {% if total %}
+                <div class="row align-items-start g-3">
+                    <div class="col-12 col-sm-6">
+                        <div style="position:relative; height:180px;"><canvas id="payChart"></canvas></div>
+                    </div>
+                    <div class="col-12 col-sm-6">
+                        <div class="pay-right-col">
+                            <div id="payDefaultInfo" class="pay-default-info">
+                                <div class="d-flex align-items-start mb-3">
+                                    <span class="d-inline-block rounded-circle me-2 mt-1 flex-shrink-0" style="width:14px;height:14px;background:#2a78d6;"></span>
+                                    <div>
+                                        <div class="fw-bold">Cash</div>
+                                        <div class="fs-5 fw-bold">₹{{ '{:,.2f}'.format(stats.cash_revenue) }}</div>
+                                        <div class="small text-muted">{{ stats.cash_orders }} orders · {{ '%.0f'|format(cash_pct) }}%</div>
+                                    </div>
+                                </div>
+                                <div class="d-flex align-items-start">
+                                    <span class="d-inline-block rounded-circle me-2 mt-1 flex-shrink-0" style="width:14px;height:14px;background:#eb6834;"></span>
+                                    <div>
+                                        <div class="fw-bold">PhonePe</div>
+                                        <div class="fs-5 fw-bold">₹{{ '{:,.2f}'.format(stats.phonepe_revenue) }}</div>
+                                        <div class="small text-muted">{{ stats.phonepe_orders }} orders · {{ '%.0f'|format(ppe_pct) }}%</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="payHoverBoxes" class="pay-hover-boxes" aria-hidden="true"></div>
+                        </div>
+                    </div>
+                </div>
+                {% else %}
+                <div class="text-center text-muted py-4">No sales in this period.</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Revenue by location -->
+    <div class="col-12 col-lg-6">
+        <div class="card h-100">
+            <div class="card-header"><h5 class="card-title mb-0"><i class="ri-store-2-line icon me-2"></i>Revenue by Location</h5></div>
+            <div class="card-body">
+                {% if by_location %}
+                <div class="table-responsive">
+                    <table class="table table-hover mb-0">
+                        <thead><tr><th>Location</th><th class="text-end">Orders</th><th class="text-end">Revenue</th></tr></thead>
+                        <tbody>
+                            {% for r in by_location %}
+                            <tr>
+                                <td>{{ r.location_name or 'Unknown' }}</td>
+                                <td class="text-end">{{ r.orders }}</td>
+                                <td class="text-end fw-bold">₹{{ '{:,.2f}'.format(r.revenue|float) }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="text-center text-muted py-4">No sales in this period.</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+<script id="payment-location-data" type="application/json">{{ payment_location_map|tojson }}</script>
+
+<!-- Item Sales Breakdown — every Menu item (incl. zero-sale), gallery grid.
+     Collapsed by default to keep the page uncluttered; independent of the
+     Orders KPI panels. -->
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center drill-card" id="itemBreakdownHeader"
+         role="button" tabindex="0" aria-expanded="false" aria-controls="itemBreakdownBody" style="margin:0;">
+        <h5 class="card-title mb-0"><i class="ri-list-check-2 icon me-2"></i>Item Sales Breakdown</h5>
+        <i class="ri-arrow-down-s-line icon drill-chevron" aria-hidden="true"></i>
+    </div>
+    <div class="drill-panel" id="itemBreakdownBody" aria-hidden="true">
+        <div class="card-body">
+            {% if item_breakdown %}
+            <div class="item-grid">
+                {% for item in item_breakdown %}
+                <div class="item-tile{{ ' item-tile-extra' if loop.index > 12 else '' }}">
+                    <div class="item-tile-name">{{ item.item_name }}</div>
+                    <div class="item-tile-revenue">₹{{ '{:,.2f}'.format(item.revenue) }}</div>
+                    <div class="item-tile-meta">{{ item.orders }} order{{ 's' if item.orders != 1 else '' }} · {{ '%.1f'|format(item.pct) }}%</div>
+                    {% if item.locations %}
+                    <button type="button" class="item-tile-loc-toggle" aria-expanded="false">
+                        View locations ({{ item.locations|length }})<i class="ri-arrow-down-s-line icon" aria-hidden="true"></i>
+                    </button>
+                    <div class="item-tile-locations" aria-hidden="true">
+                        {% for loc in item.locations %}
+                        <div class="item-tile-loc-row">
+                            <span class="text-muted">{{ loc.location_name }}</span>
+                            <span>{{ loc.orders }} · ₹{{ '{:,.2f}'.format(loc.revenue) }}</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="item-tile-no-sales">No sales this period</div>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% if item_breakdown|length > 12 %}
+            <button type="button" class="btn btn-sm btn-outline-secondary mt-3" id="itemBreakdownToggle"
+                    aria-expanded="false" data-more-count="{{ item_breakdown|length - 12 }}">
+                Load {{ item_breakdown|length - 12 }} more item{{ 's' if (item_breakdown|length - 12) != 1 else '' }}
+            </button>
+            {% endif %}
+            {% else %}
+            <div class="text-center text-muted py-4">No items on the menu for this scope.</div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Quick Range shortcuts (Feature 1) — same button/JS pattern as the "Quick
+// range" chips on the Orders page (templates/orders/index.html); that file
+// is not modified, this is an independent copy scoped to this page. Runs
+// standalone (no Chart.js dependency) so it still works if charting fails.
+(function () {
+    function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+    function presetRange(p) {
+        var today = new Date(), to = iso(today), from;
+        if (p === 'today') from = to;
+        else if (p === 'yesterday') { var y = new Date(); y.setDate(y.getDate() - 1); from = to = iso(y); }
+        else if (p === 'week') { var w = new Date(); w.setDate(w.getDate() - 6); from = iso(w); }
+        else if (p === 'month') { var mo = new Date(); mo.setDate(mo.getDate() - 29); from = iso(mo); }
+        return { from: from, to: to };
+    }
+
+    var currentFrom = {{ date_from|tojson }};
+    var currentTo = {{ date_to|tojson }};
+
+    document.querySelectorAll('.date-preset').forEach(function (btn) {
+        var p = btn.getAttribute('data-preset');
+        var r = presetRange(p);
+        // Active state: consistent with the button styling reused from the
+        // Orders page, but the active highlight itself is new here — the
+        // reused component has no such indicator anywhere else in the app.
+        if (r.from === currentFrom && r.to === currentTo) btn.classList.add('active');
+
+        btn.addEventListener('click', function () {
+            var f = document.getElementById('date_from'), t = document.getElementById('date_to');
+            f.value = r.from; t.value = r.to;
+            f.form.submit();
+        });
+    });
+})();
+</script>
+<script src="{{ url_for('static', filename='js/chart.umd.min.js') }}"></script>
+<script>
+(function () {
+    if (typeof Chart === 'undefined') return;
+    var INK = '#52514e', GRID = '#e1e0d9';
+    var inr = function (v) { return '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+
+    // Daily revenue — one bar per date, stacked into Morning (<12:00 IST) and
+    // Afternoon/Evening (>=12:00 IST) segments that sum to the previous single-bar total.
+    var dailyLabels = [{% for r in by_day|reverse %}'{{ r.day }}',{% endfor %}];
+    var dailyMorning = [{% for r in by_day|reverse %}{{ r.morning_revenue|float }},{% endfor %}];
+    var dailyAfternoon = [{% for r in by_day|reverse %}{{ r.afternoon_revenue|float }},{% endfor %}];
+    var dailyOrders = [{% for r in by_day|reverse %}{{ r.orders }},{% endfor %}];
+    var dc = document.getElementById('dailyChart');
+    if (dc && dailyLabels.length) {
+        new Chart(dc, {
+            type: 'bar',
+            data: { labels: dailyLabels, datasets: [
+                { label: 'Morning', data: dailyMorning, backgroundColor: '#eb6834', borderRadius: 4, maxBarThickness: 48, stack: 'day' },
+                { label: 'Afternoon/Evening', data: dailyAfternoon, backgroundColor: '#2a78d6', borderRadius: 4, maxBarThickness: 48, stack: 'day' }
+            ] },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                // index + intersect:false so hovering anywhere on a bar shows BOTH
+                // stacked segments together (Chart.js's default only shows the exact
+                // segment under the cursor, which would hide the other half).
+                interaction: { mode: 'index', intersect: false },
+                onClick: function (evt, elements) {
+                    if (!elements || !elements.length) return;
+                    handleDailyBarClick(dailyLabels[elements[0].index]);
+                },
+                onHover: function (evt, elements) {
+                    evt.native.target.style.cursor = elements && elements.length ? 'pointer' : 'default';
+                },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: function (c) {
+                                var v = c.datasetIndex === 0 ? dailyMorning[c.dataIndex] : dailyAfternoon[c.dataIndex];
+                                return c.dataset.label + ': ' + inr(v);
+                            },
+                            footer: function (items) {
+                                var idx = items[0].dataIndex;
+                                var total = dailyMorning[idx] + dailyAfternoon[idx];
+                                return 'Total: ' + inr(total) + '  ·  ' + dailyOrders[idx] + ' orders';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: { stacked: true, grid: { display: false }, ticks: { color: INK } },
+                    y: { stacked: true, beginAtZero: true, grid: { color: GRID },
+                         ticks: { color: INK, callback: function (v) { return '₹' + Number(v).toLocaleString('en-IN'); } } }
+                }
+            }
+        });
+    }
+
+    // Payment method — Cash (blue) vs PhonePe (orange). Hovering a segment
+    // shows per-location tinted boxes (Feature 3) instead of relying only on
+    // Chart.js's own single-value tooltip.
+    var pc = document.getElementById('payChart');
+    var payHoverEl = document.getElementById('payHoverBoxes');
+    var paymentLocationDataEl = document.getElementById('payment-location-data');
+    var paymentLocationMap = { cash: [], phonepe: [] };
+    try { paymentLocationMap = paymentLocationDataEl ? JSON.parse(paymentLocationDataEl.textContent || '{}') : paymentLocationMap; } catch (e) {}
+    var lastPayHover = null;
+
+    function renderPayHoverBoxes(key) {
+        var rows = paymentLocationMap[key] || [];
+        var cls = key === 'cash' ? 'phb-cash' : 'phb-phonepe';
+        if (!rows.length) {
+            payHoverEl.innerHTML = '<div class="pay-hover-box ' + cls + '">No ' + key + ' transactions</div>';
+            return;
+        }
+        payHoverEl.innerHTML = rows.map(function (r) {
+            return '<div class="pay-hover-box ' + cls + '"><div class="phb-name">' + r.location_name + '</div>' +
+                '<div>' + r.orders + ' order' + (r.orders !== 1 ? 's' : '') + '</div>' +
+                '<div>' + inr(r.revenue) + '</div></div>';
+        }).join('');
+    }
+
+    var payDefaultInfoEl = document.getElementById('payDefaultInfo');
+    if (pc && payHoverEl) {
+        new Chart(pc, {
+            type: 'doughnut',
+            data: { labels: ['Cash', 'PhonePe'], datasets: [{
+                data: [{{ stats.cash_revenue }}, {{ stats.phonepe_revenue }}],
+                backgroundColor: ['#2a78d6', '#eb6834'], borderColor: '#fff', borderWidth: 2
+            }] },
+            options: {
+                responsive: true, maintainAspectRatio: false, cutout: '62%',
+                onHover: function (evt, elements) {
+                    var key = elements && elements.length ? (elements[0].index === 0 ? 'cash' : 'phonepe') : null;
+                    if (key === lastPayHover) return;
+                    lastPayHover = key;
+                    if (key) {
+                        renderPayHoverBoxes(key);
+                        payHoverEl.classList.add('show');
+                        if (payDefaultInfoEl) payDefaultInfoEl.classList.add('hide');
+                    } else {
+                        payHoverEl.classList.remove('show');
+                        if (payDefaultInfoEl) payDefaultInfoEl.classList.remove('hide');
+                    }
+                },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: { callbacks: { label: function (c) { return c.label + ': ' + inr(c.parsed); } } }
+                }
+            }
+        });
+        pc.addEventListener('mouseleave', function () {
+            lastPayHover = null;
+            payHoverEl.classList.remove('show');
+            if (payDefaultInfoEl) payDefaultInfoEl.classList.remove('hide');
+        });
+    }
+
+    // Hourly Sales Trend (Feature 2) — opens/swaps when a Daily Revenue bar is
+    // clicked. Data is precomputed server-side per date (hourly_map), so this
+    // never triggers a new query; only the chart re-render happens client-side.
+    var hourlyDataEl = document.getElementById('hourly-data');
+    var hourlyMap = {};
+    try { hourlyMap = hourlyDataEl ? JSON.parse(hourlyDataEl.textContent || '{}') : {}; } catch (e) {}
+    var hourlyPanelEl = document.getElementById('hourlyPanel');
+    var hourlyChartInstance = null;
+    var currentHourlyDay = null;
+
+    function formatHour(h) {
+        var ampm = h < 12 ? 'AM' : 'PM';
+        var h12 = h % 12; if (h12 === 0) h12 = 12;
+        return h12 + ' ' + ampm;
+    }
+
+    function renderHourlyChart(dayIso) {
+        var hc = document.getElementById('hourlyChart');
+        var emptyEl = document.getElementById('hourlyEmpty');
+        var hours = hourlyMap[dayIso] || [];
+        var hasData = hours.some(function (h) { return h.revenue > 0; });
+        if (hourlyChartInstance) { hourlyChartInstance.destroy(); hourlyChartInstance = null; }
+        if (!hasData) {
+            hc.style.display = 'none';
+            emptyEl.style.display = 'block';
+            return;
+        }
+        hc.style.display = 'block';
+        emptyEl.style.display = 'none';
+        var labels = hours.map(function (h) { return formatHour(h.hour); });
+        var data = hours.map(function (h) { return h.revenue; });
+        hourlyChartInstance = new Chart(hc, {
+            type: 'line',
+            data: { labels: labels, datasets: [{
+                label: 'Revenue', data: data,
+                borderColor: '#157a5e', backgroundColor: 'rgba(21,122,94,.12)',
+                fill: true, tension: 0.4, pointRadius: 3, pointHoverRadius: 5,
+                pointBackgroundColor: '#157a5e'
+            }] },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: 'rgba(21,122,94,.94)', titleColor: '#fff', bodyColor: '#fff',
+                        callbacks: {
+                            title: function (items) { return items[0].label; },
+                            label: function (c) { return 'Revenue: ' + inr(c.parsed.y); },
+                            afterLabel: function (c) {
+                                var top = hours[c.dataIndex].top_item;
+                                return top ? 'Top item: ' + top : 'No items sold this hour';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: { grid: { display: false }, ticks: { color: INK } },
+                    y: { beginAtZero: true, grid: { color: GRID },
+                         ticks: { color: INK, callback: function (v) { return '₹' + Number(v).toLocaleString('en-IN'); } } }
+                }
+            }
+        });
+    }
+
+    function handleDailyBarClick(dayIso) {
+        if (!hourlyPanelEl) return;
+        var isOpenForSameDay = hourlyPanelEl.classList.contains('open') && currentHourlyDay === dayIso;
+        if (isOpenForSameDay) {
+            hourlyPanelEl.classList.remove('open');
+            hourlyPanelEl.setAttribute('aria-hidden', 'true');
+            currentHourlyDay = null;
+            return;
+        }
+        currentHourlyDay = dayIso;
+        var titleEl = document.getElementById('hourlyPanelTitle');
+        if (titleEl) titleEl.innerHTML = '<i class="ri-time-line icon me-2"></i>Hourly Sales Trend — ' + escapeHtml(dayIso);
+
+        hourlyPanelEl.classList.add('open');
+        hourlyPanelEl.setAttribute('aria-hidden', 'false');
+        var skeleton = hourlyPanelEl.querySelector('.drill-skeleton');
+        if (skeleton) {
+            skeleton.classList.add('show');
+            setTimeout(function () {
+                skeleton.classList.remove('show');
+                renderHourlyChart(dayIso);
+            }, 350);
+        } else {
+            renderHourlyChart(dayIso);
+        }
+    }
+
+    // Drill-down cards: Total Revenue -> Revenue by Location, Orders -> Top Selling Items.
+    // Data for both panels is already rendered server-side (see analytics() route);
+    // this just toggles visibility, keeps the two panels mutually exclusive, and
+    // shows a brief skeleton for a consistent "loading" feel on open.
+    var drillPairs = [
+        { card: document.getElementById('revenueCard'), panel: document.getElementById('revenuePanel') },
+        { card: document.getElementById('ordersCard'), panel: document.getElementById('itemsPanel') }
+    ];
+
+    function closeDrill(entry) {
+        entry.panel.classList.remove('open');
+        entry.panel.setAttribute('aria-hidden', 'true');
+        entry.card.setAttribute('aria-expanded', 'false');
+        // Collapsing the Orders panel (or opening Revenue instead) should also
+        // reset any open item->location breakdown nested inside it.
+        var openBreakdown = entry.panel.querySelector('.item-breakdown.open');
+        if (openBreakdown) closeItemBreakdown(openBreakdown);
+    }
+
+    function openDrill(entry) {
+        entry.panel.classList.add('open');
+        entry.panel.setAttribute('aria-hidden', 'false');
+        entry.card.setAttribute('aria-expanded', 'true');
+        var skeleton = entry.panel.querySelector('.drill-skeleton');
+        if (skeleton) {
+            skeleton.classList.add('show');
+            setTimeout(function () { skeleton.classList.remove('show'); }, 350);
+        }
+    }
+
+    function toggleDrill(entry) {
+        var isOpen = entry.panel.classList.contains('open');
+        drillPairs.forEach(function (other) { if (other !== entry) closeDrill(other); });
+        if (isOpen) { closeDrill(entry); } else { openDrill(entry); }
+    }
+
+    drillPairs.forEach(function (entry) {
+        if (!entry.card || !entry.panel) return;
+        entry.card.addEventListener('click', function () { toggleDrill(entry); });
+        entry.card.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+                e.preventDefault();
+                toggleDrill(entry);
+            }
+        });
+    });
+
+    // Item -> location drill-down, nested one level under each row in either
+    // "Top Items by Revenue" / "Top Items by Quantity Sold" panel. The full
+    // breakdown data is precomputed server-side (item_location_map, embedded
+    // as JSON below) so opening a row never triggers a new query.
+    function escapeHtml(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    var itemLocationDataEl = document.getElementById('item-location-data');
+    var itemLocationMap = {};
+    try { itemLocationMap = itemLocationDataEl ? JSON.parse(itemLocationDataEl.textContent || '{}') : {}; } catch (e) { itemLocationMap = {}; }
+
+    var openItemBreakdown = null;
+
+    function closeItemBreakdown(el) {
+        el.classList.remove('open');
+        el.setAttribute('aria-hidden', 'true');
+        var wrap = el.parentElement;
+        var row = wrap ? wrap.querySelector('.item-row') : null;
+        if (row) row.setAttribute('aria-expanded', 'false');
+        if (openItemBreakdown === el) openItemBreakdown = null;
+    }
+
+    function renderItemBreakdown(itemName) {
+        var rows = itemLocationMap[itemName] || [];
+        if (!rows.length) {
+            return '<div class="item-breakdown-inner"><div class="text-center text-muted py-2 small">No location data for this item.</div></div>';
+        }
+        var maxRev = 0;
+        rows.forEach(function (r) { if (r.revenue > maxRev) maxRev = r.revenue; });
+        var html = '<div class="item-breakdown-inner"><div class="item-breakdown-title">Sold by Location — ' + escapeHtml(itemName) + '</div><div class="drill-list">';
+        rows.forEach(function (r, i) {
+            var pct = maxRev ? (r.revenue / maxRev * 100) : 0;
+            html += '<div class="drill-item">' +
+                '<div class="drill-rank">' + (i + 1) + '</div>' +
+                '<div class="drill-main">' +
+                '<div class="d-flex justify-content-between align-items-baseline gap-2"><span class="fw-semibold">' + escapeHtml(r.location_name) + '</span><span class="fw-bold text-nowrap">' + inr(r.revenue) + '</span></div>' +
+                '<div class="drill-bar-track"><div class="drill-bar-fill" style="width:' + pct + '%;"></div></div>' +
+                '<div class="small text-muted">' + r.quantity + ' sold</div>' +
+                '</div></div>';
+        });
+        html += '</div></div>';
+        return html;
+    }
+
+    function toggleItemBreakdown(row) {
+        var wrap = row.parentElement;
+        var breakdown = wrap ? wrap.querySelector('.item-breakdown') : null;
+        if (!breakdown) return;
+        var isOpen = breakdown.classList.contains('open');
+
+        // Only one item's breakdown open at a time, across both panels.
+        if (openItemBreakdown && openItemBreakdown !== breakdown) closeItemBreakdown(openItemBreakdown);
+
+        if (isOpen) { closeItemBreakdown(breakdown); return; }
+
+        var itemName = row.getAttribute('data-item-name');
+        breakdown.innerHTML = '<div class="drill-skeleton show"><div class="skeleton-row"></div><div class="skeleton-row"></div></div>';
+        breakdown.classList.add('open');
+        breakdown.setAttribute('aria-hidden', 'false');
+        row.setAttribute('aria-expanded', 'true');
+        openItemBreakdown = breakdown;
+
+        setTimeout(function () { breakdown.innerHTML = renderItemBreakdown(itemName); }, 300);
+    }
+
+    document.querySelectorAll('.item-row').forEach(function (row) {
+        row.addEventListener('click', function () { toggleItemBreakdown(row); });
+        row.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+                e.preventDefault();
+                toggleItemBreakdown(row);
+            }
+        });
+    });
+
+    // Item Sales Breakdown card (Feature 4 / gallery grid) — collapsed by
+    // default; header toggles the whole card, a separate button loads tiles
+    // beyond the first 12 so the full menu doesn't dump as a huge grid, and a
+    // per-tile "View locations" toggle keeps each card's default view compact.
+    var ibHeader = document.getElementById('itemBreakdownHeader');
+    var ibBody = document.getElementById('itemBreakdownBody');
+    if (ibHeader && ibBody) {
+        function toggleItemBreakdownCard() {
+            var isOpen = ibBody.classList.contains('open');
+            ibBody.classList.toggle('open', !isOpen);
+            ibBody.setAttribute('aria-hidden', String(isOpen));
+            ibHeader.setAttribute('aria-expanded', String(!isOpen));
+        }
+        ibHeader.addEventListener('click', toggleItemBreakdownCard);
+        ibHeader.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+                e.preventDefault();
+                toggleItemBreakdownCard();
+            }
+        });
+    }
+    var ibToggle = document.getElementById('itemBreakdownToggle');
+    if (ibToggle) {
+        var moreCount = ibToggle.getAttribute('data-more-count');
+        ibToggle.addEventListener('click', function () {
+            var expanded = ibToggle.getAttribute('aria-expanded') === 'true';
+            document.querySelectorAll('.item-tile-extra').forEach(function (el) {
+                el.style.display = expanded ? 'none' : '';
+            });
+            ibToggle.setAttribute('aria-expanded', String(!expanded));
+            ibToggle.textContent = expanded
+                ? 'Load ' + moreCount + ' more item' + (moreCount !== '1' ? 's' : '')
+                : 'Show fewer items';
+        });
+    }
+    // Delegated so it works for every tile, including ones revealed by "Load
+    // more". It's a real <button>, so the browser already fires click on
+    // Enter/Space — no separate keydown handler needed (or wanted: adding one
+    // here would double-toggle since native button activation already fires 'click').
+    var itemGridEl = document.querySelector('.item-grid');
+    if (itemGridEl) {
+        itemGridEl.addEventListener('click', function (e) {
+            var btn = e.target.closest('.item-tile-loc-toggle');
+            if (!btn) return;
+            var panel = btn.nextElementSibling;
+            if (!panel) return;
+            var isOpen = panel.classList.contains('open');
+            panel.classList.toggle('open', !isOpen);
+            panel.setAttribute('aria-hidden', String(isOpen));
+            btn.setAttribute('aria-expanded', String(!isOpen));
+        });
+    }
+})();
+</script>
+{% endblock %}

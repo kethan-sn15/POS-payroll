@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+
+{% block title %}Timesheet - {{ staff.first_name }} {{ staff.last_name }} - Payroll{% endblock %}
+
+{% block extra_head %}
+<style>
+.section-header-label { text-align: left; color: var(--sns-muted); font-weight: 700; }
+.filter-label { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); margin-bottom: .4rem; }
+.ts-table th, .ts-table td { vertical-align: middle; }
+.ts-row-leave { background: #fdf2e3; }
+.ts-row-today { outline: 2px solid var(--sns-primary); outline-offset: -2px; }
+/* Compact variant used inline in the merged summary + filter row — same
+   label styling as the From/To fields (.filter-label) so all six controls
+   read as one consistent row, with a smaller value size than the old
+   standalone summary cards so it doesn't dominate the row's height. */
+.ts-summary-compact-value { font-size: 1.15rem; font-weight: 700; color: var(--sns-ink); line-height: 1.3; }
+.ts-filter-divider { align-self: stretch; width: 1px; background: var(--sns-border); margin: 0 .25rem; }
+.status-chip-leave { background: #fdf2e3; color: #6b4e0f; font-weight: 700; }
+.auto-flag {
+    display: inline-block; border: 1px solid #d1a860; color: #6b4e0f; background: #fdf2e3;
+    border-radius: 999px; font-size: .6rem; font-weight: 800; letter-spacing: .03em; text-transform: uppercase;
+    padding: .05rem .35rem; margin-left: .3rem; vertical-align: middle;
+}
+
+/* Page-level heading icon sized relative to the H1's own font-size (em)
+   instead of the global .icon utility's fixed 20px — same convention/rule
+   repeated across every Payroll page whose H1 is prefixed with a topic
+   icon (see index.html's identical rule for the full rationale). */
+h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align: middle; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pt-3 pb-2">
+    {% include 'payroll/_breadcrumb.html' %}
+
+    <div class="mb-3 border-bottom pb-2">
+        <h1 class="h2 mb-0"><i class="ri-calendar-check-line icon heading-icon me-2"></i>Timesheet — {{ staff.first_name }} {{ staff.last_name }}</h1>
+        <p class="text-muted small mb-0">{{ staff.employee_id }} · {{ staff.department_name or 'No department' }} · {{ staff.location_name or 'No location' }}</p>
+    </div>
+
+    <!-- Summary (Total Working Hours, On Leave Days) + date range selector
+         (the ONLY date control on this page: From/To pickers, Apply, and
+         quick-select shortcuts) — one combined row instead of two stacked
+         ones, so everything relevant to "what period am I looking at, and
+         what does it total" reads together at a glance. -->
+    <div class="card mb-3">
+        <div class="card-body">
+            <div class="d-flex flex-wrap gap-3 align-items-end">
+                <div>
+                    <div class="filter-label">Total Working Hours</div>
+                    <div class="ts-summary-compact-value">{{ total_month_hours|hrs_min }}</div>
+                </div>
+                <div>
+                    <div class="filter-label">On Leave Days</div>
+                    <div class="ts-summary-compact-value">{{ total_leave_days }}</div>
+                </div>
+                <div class="ts-filter-divider d-none d-md-block"></div>
+                <div>
+                    <div class="filter-label">From</div>
+                    <input type="date" class="form-control form-control-sm" id="tsFromInput" value="{{ period_start.isoformat() }}">
+                </div>
+                <div>
+                    <div class="filter-label">To</div>
+                    <input type="date" class="form-control form-control-sm" id="tsToInput" value="{{ period_end.isoformat() }}">
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" id="tsApplyBtn">Apply</button>
+                <div class="d-flex flex-wrap gap-2 ms-md-auto">
+                    <button type="button" class="btn btn-outline-secondary btn-sm ts-shortcut" data-shortcut="last7">Last 7 Days</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm ts-shortcut" data-shortcut="thismonth">This Month</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="alert alert-light border small text-muted mb-3">
+        <i class="ri-information-line icon me-1"></i>
+        Working hours are tracking-only and do not affect pay calculation. On Leave days shown here automatically populate this employee's Pay Calculator Leave Days for the matching Pay Calendar — no manual re-entry needed.
+    </div>
+
+    <div class="card">
+        <div class="card-header"><h5 class="card-title mb-0 section-header-label"><i class="ri-table-line icon me-2"></i>Day-by-Day</h5></div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-striped table-hover mb-0 ts-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th><th>Day</th><th class="text-center">Logged</th>
+                            <th class="text-end">Working Hours</th><th class="text-center">On Leave</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for d in days %}
+                        <tr class="{{ 'ts-row-leave' if d.is_leave else '' }} {{ 'ts-row-today' if d.date == today else '' }}">
+                            <td>{{ d.date.strftime('%b %d, %Y') }}</td>
+                            <td>{{ d.date.strftime('%A') }}</td>
+                            <td class="text-center">{{ 'Yes' if d.logged else '—' }}</td>
+                            <td class="text-end">{{ d.hours|hrs_min }}</td>
+                            <td class="text-center">
+                                {% if d.is_leave %}
+                                <span class="badge status-chip-leave">On Leave{% if d.is_leave_auto %}<span class="auto-flag">Auto</span>{% endif %}</span>
+                                {% else %}
+                                —
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+function toISO(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+
+function navigateTimesheet(fromStr, toStr) {
+    window.location.href = '{{ url_for("payroll.attendance_timesheet", staff_id=staff.id) }}?from=' + fromStr + '&to=' + toStr;
+}
+
+document.getElementById('tsApplyBtn').addEventListener('click', function () {
+    var from = document.getElementById('tsFromInput').value;
+    var to = document.getElementById('tsToInput').value;
+    if (from && to) navigateTimesheet(from, to);
+});
+
+document.querySelectorAll('.ts-shortcut').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var today = new Date();
+        var from, to;
+        if (btn.dataset.shortcut === 'last7') {
+            to = new Date(today);
+            from = new Date(today);
+            from.setDate(from.getDate() - 6);
+        } else { // thismonth
+            from = new Date(today.getFullYear(), today.getMonth(), 1);
+            to = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+        }
+        navigateTimesheet(toISO(from), toISO(to));
+    });
+});
+</script>
+{% endblock %}

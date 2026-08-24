@@ -1,0 +1,962 @@
+{% extends "base.html" %}
+
+{% block title %}{{ staff.first_name }} {{ staff.last_name }} - Employee Profile{% endblock %}
+
+{% block extra_head %}
+<style>
+/* Plain, solid, normal card background — deliberately NOT a gradient and
+   NOT grey/dulled at any time, regardless of the employee's active/inactive
+   status. The dulled/grey treatment is reserved specifically for inactive
+   rows in the Employee table and Attendance page; it was previously (and
+   incorrectly) also applied here via a .profile-header.inactive variant,
+   which has been removed along with the original green/navy gradient. */
+.profile-header {
+    background: var(--sns-surface); border: 1px solid var(--sns-border);
+    border-radius: 18px; padding: 1.75rem; color: var(--sns-ink); margin-bottom: 1rem;
+    display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap;
+    box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 6px rgba(16,24,40,.05);
+}
+.profile-avatar {
+    width: 4.75rem; height: 4.75rem; border-radius: 50%; background: var(--sns-primary-soft);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.6rem; font-weight: 700; flex-shrink: 0; color: var(--sns-primary-dark);
+    border: 2px solid var(--sns-primary-soft);
+}
+/* Font-size/weight/color deliberately NOT set here — this heading now uses
+   the module-wide primary-heading style (Bootstrap's .h2 + base.html's
+   global h1-h5 color/weight rule), same as every other Payroll page's main
+   heading (e.g. index.html's "Payroll" H1), so employee names don't render
+   smaller/lighter than the rest of the module. */
+.profile-name { margin: 0; }
+.profile-meta { color: var(--sns-muted); font-size: .9rem; }
+
+.section-subheading {
+    font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--sns-muted); margin-bottom: .75rem; padding-bottom: .4rem;
+    border-bottom: 1px solid var(--sns-border);
+}
+.detail-card { border: 1px solid var(--sns-border); border-radius: 14px; padding: 1rem 1.25rem; background: var(--sns-surface); height: 100%; }
+.detail-label { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); margin-bottom: .3rem; }
+.detail-value { font-weight: 700; color: var(--sns-ink); font-size: 1.02rem; }
+.detail-value.muted { color: var(--sns-muted); font-weight: 500; font-style: italic; }
+.detail-group { margin-bottom: 1.5rem; }
+
+/* Left-edge color accent — exact same technique as Orders' .stats-card
+   (see templates/base.html): overflow:hidden on the card itself clips the
+   ::before strip to the card's OWN rendered corner, so it's guaranteed
+   flush/seamless — a hand-set border-radius on the (only 3px-wide) strip
+   doesn't work, since a border-radius can never exceed half an element's
+   own dimension along that axis: the browser silently clamps a 14px
+   radius request down to ~1.5px on a 3px-wide box, leaving a squared-off
+   nub that doesn't match the card's real curve. One color per section
+   (Identity/Contact/Bank/Pay) so the whole section reads as one group. */
+.payroll-accent-card { position: relative; overflow: hidden; }
+.payroll-accent-card::before {
+    content: ''; position: absolute; top: 0; left: 0; width: 3px; height: 100%;
+    background: currentColor; pointer-events: none;
+}
+.payroll-accent-identity { color: #00838f; }
+.payroll-accent-contact { color: #0d47a1; }
+.payroll-accent-bank { color: #5f259f; }
+.payroll-accent-pay { color: var(--sns-primary); }
+
+.active-toggle-wrap { display: flex; align-items: center; gap: .6rem; }
+.active-toggle-label { font-weight: 700; font-size: .95rem; }
+.form-check-input.active-toggle { width: 2.75rem; height: 1.5rem; cursor: pointer; border: 2px solid var(--sns-ink); }
+.form-check-input.active-toggle:checked { background-color: var(--sns-primary); border-color: var(--sns-primary-dark); }
+.form-check-input.active-toggle:focus { box-shadow: 0 0 0 3px rgba(21,122,94,.2); }
+
+.timing-select { min-width: 72px; }
+
+.leave-dates-details { text-align: left; }
+.leave-dates-details summary { cursor: pointer; color: var(--sns-primary-dark); font-size: .78rem; font-weight: 600; list-style: none; }
+.leave-dates-details summary::-webkit-details-marker { display: none; }
+.leave-dates-details summary::before { content: '▸'; display: inline-block; margin-right: .3rem; transition: transform .15s ease; }
+.leave-dates-details[open] summary::before { transform: rotate(90deg); }
+.leave-dates-chip-list { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; }
+.leave-date-chip-sm { display: inline-flex; align-items: center; padding: .15rem .5rem; border-radius: 999px; font-size: .7rem; background: var(--sns-primary-soft); color: var(--sns-primary-dark); font-weight: 600; }
+.leave-date-chip-sm.half { background: #fdf2e3; color: #6b4e0f; }
+
+.pay-view-toggle { display: inline-flex; border: 1px solid var(--sns-border); border-radius: 10px; overflow: hidden; }
+.pay-view-toggle button { border: none; background: var(--sns-surface); color: var(--sns-muted); font-size: .78rem; font-weight: 700; padding: .3rem .7rem; cursor: pointer; }
+.pay-view-toggle button.active { background: var(--sns-primary); color: #fff; }
+.pay-view-toggle button + button { border-left: 1px solid var(--sns-border); }
+/* 30/31-day basis — a smaller, visually blended second toggle, same shape
+   language as the main one but scaled down so it reads as "part of" the
+   salary view control rather than a disconnected extra widget. */
+.pay-day-basis-toggle { display: none; align-items: center; gap: .35rem; margin-top: .5rem; }
+.pay-day-basis-toggle.show { display: inline-flex; }
+.pay-day-basis-toggle .basis-label { font-size: .68rem; color: var(--sns-muted); }
+.pay-day-basis-toggle .basis-group { display: inline-flex; border: 1px solid var(--sns-border); border-radius: 8px; overflow: hidden; }
+.pay-day-basis-toggle .basis-group button { border: none; background: var(--sns-surface); color: var(--sns-muted); font-size: .68rem; font-weight: 700; padding: .15rem .45rem; cursor: pointer; }
+.pay-day-basis-toggle .basis-group button.active { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
+.pay-day-basis-toggle .basis-group button + button { border-left: 1px solid var(--sns-border); }
+
+.section-header-label { text-align: left; color: var(--sns-muted); font-weight: 700; }
+
+.copy-btn { border: none; background: transparent; color: var(--sns-muted); padding: 0 .3rem; cursor: pointer; font-size: .95rem; position: relative; }
+.copy-btn:hover { color: var(--sns-primary-dark); }
+.copy-btn .copy-tooltip {
+    position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%) translateY(-4px);
+    background: var(--sns-ink); color: #fff; font-size: .68rem; font-weight: 700; padding: .2rem .5rem;
+    border-radius: 6px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .15s ease;
+}
+.copy-btn .copy-tooltip.show { opacity: 1; }
+.detail-value-row { display: flex; align-items: center; gap: .25rem; }
+.detail-value-row .detail-value { flex: 1; min-width: 0; }
+
+.field-error { color: #b42318; font-size: .78rem; margin-top: .3rem; min-height: 1em; }
+/* Soft/non-blocking — same amber tone already used for the half-day leave
+   badge elsewhere in Payroll (calculate_modal.html's .leave-chip-half), so
+   "warning, not error" reads consistently across the module. */
+.field-warning { color: #6b4e0f; font-size: .78rem; margin-top: .2rem; }
+.field-warning:empty { display: none; }
+.edit-only { display: none; }
+#editableFields.profile-editing .edit-only { display: block; }
+#editableFields.profile-editing .view-only { display: none; }
+.edit-actions-bar { display: flex; align-items: center; gap: .5rem; }
+
+/* Payment History — tightened density (matches the Employee table's row
+   height) with consistent right-aligned numeric columns and the leave-dates
+   expander sitting directly under the Leaves number regardless of how many
+   dates it lists. */
+.payment-history-table th, .payment-history-table td { vertical-align: middle; padding: .5rem .75rem; }
+.payment-history-table th { font-size: .72rem; text-transform: uppercase; letter-spacing: .03em; color: var(--sns-muted); font-weight: 700; }
+.payment-history-table .col-num { text-align: right; white-space: nowrap; }
+.payment-history-table .leaves-cell { text-align: right; }
+.payment-history-table .leaves-cell .leave-dates-details { margin-top: .2rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pt-3 pb-2">
+    {% include 'payroll/_breadcrumb.html' %}
+    <div class="d-flex justify-content-end align-items-center mb-3">
+        {# Carries this profile's own chain forward (origin=profile) so the
+           Timesheet page's own breadcrumb reflects how THIS profile was
+           reached, instead of always assuming Attendance. #}
+        <a href="{{ url_for('payroll.attendance_timesheet', staff_id=staff.id, ts_origin='profile', from_cycle=from_cycle or None, cycle_chain_origin=origin or None, cycle_origin=cycle_origin or None, hist_year=hist_year or None, hist_location=hist_location or None, location=carry_location or None) }}" class="btn btn-outline-secondary btn-sm">
+            <i class="ri-calendar-check-line icon me-1"></i>Timesheet
+        </a>
+    </div>
+
+    <div class="profile-header" id="profileHeader">
+        <div class="profile-avatar" id="profileAvatar">{{ (staff.first_name[0] + staff.last_name[0])|upper if staff.first_name and staff.last_name else '?' }}</div>
+        <div>
+            <h1 class="h2 profile-name">
+                {{ staff.first_name }} {{ staff.last_name }}
+                <button type="button" class="copy-btn" data-copy-value="{{ (staff.first_name ~ ' ' ~ staff.last_name)|e }}" title="Copy name">
+                    <i class="ri-file-copy-line icon"></i><span class="copy-tooltip">Copied</span>
+                </button>
+            </h1>
+            <div class="profile-meta">Employee ID: {{ staff.employee_id }}</div>
+        </div>
+        <div class="ms-auto d-flex align-items-center gap-3">
+            <div class="active-toggle-wrap">
+                <span class="active-toggle-label" id="activeStatusLabel">{{ 'Active' if staff.is_active else 'Inactive' }}</span>
+                <div class="form-check form-switch mb-0">
+                    <input class="form-check-input active-toggle" type="checkbox" role="switch" id="activeToggle"
+                           data-staff-id="{{ staff.id }}" {{ 'checked' if staff.is_active else '' }}>
+                </div>
+            </div>
+            <div class="edit-actions-bar">
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="editProfileBtn">
+                    <i class="ri-edit-line icon me-1"></i>Edit
+                </button>
+                <button type="button" class="btn btn-primary btn-sm d-none" id="saveProfileBtn">
+                    <i class="ri-save-line icon me-1"></i>Save
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="cancelProfileBtn">
+                    Cancel
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="alert alert-light border small text-muted d-flex align-items-center gap-2 mb-3">
+        <i class="ri-information-line icon"></i>
+        Contact, Bank, and Salary edited here are Payroll's own corrected view — they never change the Staff record. Hire Date, Department, Role, and Location are still managed in Staff.
+    </div>
+    <div id="editProfileFeedback" class="mb-3"></div>
+
+    <!-- Identity -->
+    <div class="detail-group">
+        <div class="section-subheading">Identity</div>
+        <div class="row g-3">
+            <div class="col-6 col-md">
+                <div class="detail-card payroll-accent-card payroll-accent-identity">
+                    <div class="detail-label">Hire Date</div>
+                    <div class="detail-value">{{ staff.hire_date.strftime('%b %d, %Y') if staff.hire_date else '—' }}</div>
+                </div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="detail-card payroll-accent-card payroll-accent-identity">
+                    <div class="detail-label">Gender</div>
+                    <div class="detail-value">{{ {'female': 'Female', 'male': 'Male', 'prefer_not_to_say': 'Prefer not to say'}.get(staff.gender, '-') }}</div>
+                </div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="detail-card payroll-accent-card payroll-accent-identity">
+                    <div class="detail-label">Department</div>
+                    <div class="detail-value">{{ staff.department_name or '—' }}</div>
+                </div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="detail-card payroll-accent-card payroll-accent-identity">
+                    <div class="detail-label">Role</div>
+                    <div class="detail-value">{{ staff.position_title or '—' }}</div>
+                </div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="detail-card payroll-accent-card payroll-accent-identity">
+                    <div class="detail-label">Location</div>
+                    <div class="detail-value">{{ staff.location_name or '—' }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="editableFields">
+    <!-- Contact -->
+    <div class="detail-group">
+        <div class="section-subheading">Contact</div>
+        <div class="row g-3">
+            <div class="col-12 col-md-6">
+                <div class="detail-card payroll-accent-card payroll-accent-contact">
+                    <div class="detail-label">Email</div>
+                    <div class="detail-value-row view-only">
+                        <div class="detail-value text-truncate">{{ staff.email or '—' }}</div>
+                        {% if staff.email %}
+                        <button type="button" class="copy-btn" data-copy-value="{{ staff.email|e }}" title="Copy email">
+                            <i class="ri-file-copy-line icon"></i><span class="copy-tooltip">Copied</span>
+                        </button>
+                        {% endif %}
+                    </div>
+                    <input type="email" class="form-control edit-only" id="edit_email" value="{{ staff.email or '' }}">
+                    <div class="field-error edit-only" id="err_email"></div>
+                </div>
+            </div>
+            <div class="col-12 col-md-6">
+                <div class="detail-card payroll-accent-card payroll-accent-contact">
+                    <div class="detail-label">Phone</div>
+                    <div class="detail-value-row view-only">
+                        <div class="detail-value">{{ staff.phone or '—' }}</div>
+                        {% if staff.phone %}
+                        <button type="button" class="copy-btn" data-copy-value="{{ staff.phone|e }}" title="Copy phone">
+                            <i class="ri-file-copy-line icon"></i><span class="copy-tooltip">Copied</span>
+                        </button>
+                        {% endif %}
+                    </div>
+                    <input type="text" inputmode="numeric" autocomplete="off" maxlength="10" class="form-control edit-only" id="edit_phone" value="{{ staff.phone or '' }}" placeholder="e.g. 9876543210">
+                    <div class="field-error edit-only" id="err_phone"></div>
+                    {# Soft, non-blocking heuristic nudge — separate from field-error
+                       on purpose: a suspicious-looking number never blocks Save (the
+                       user can confirm it's genuinely correct), it just gets a
+                       distinct warning color so it never reads as a hard failure. #}
+                    <div class="field-warning edit-only" id="warn_phone"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bank -->
+    <div class="detail-group">
+        <div class="section-subheading">Bank</div>
+        <div class="row g-3">
+            <div class="col-12 col-md-4">
+                <div class="detail-card payroll-accent-card payroll-accent-bank">
+                    <div class="detail-label">Bank Account Number</div>
+                    <div class="detail-value-row view-only">
+                        <div class="detail-value {{ 'muted' if not staff.bank_account_number else '' }}">{{ staff.bank_account_number or 'Not on file' }}</div>
+                        {% if staff.bank_account_number %}
+                        <button type="button" class="copy-btn" data-copy-value="{{ staff.bank_account_number|e }}" title="Copy account number">
+                            <i class="ri-file-copy-line icon"></i><span class="copy-tooltip">Copied</span>
+                        </button>
+                        {% endif %}
+                    </div>
+                    <input type="text" class="form-control edit-only" id="edit_bank_account_number" value="{{ staff.bank_account_number or '' }}">
+                    <div class="field-error edit-only" id="err_bank_account_number"></div>
+                </div>
+            </div>
+            <div class="col-12 col-md-4">
+                <div class="detail-card payroll-accent-card payroll-accent-bank">
+                    <div class="detail-label">IFSC Code</div>
+                    <div class="detail-value-row view-only">
+                        <div class="detail-value {{ 'muted' if not staff.ifsc_code else '' }}">{{ staff.ifsc_code or 'Not on file' }}</div>
+                        {% if staff.ifsc_code %}
+                        <button type="button" class="copy-btn" data-copy-value="{{ staff.ifsc_code|e }}" title="Copy IFSC code">
+                            <i class="ri-file-copy-line icon"></i><span class="copy-tooltip">Copied</span>
+                        </button>
+                        {% endif %}
+                    </div>
+                    <input type="text" class="form-control edit-only text-uppercase" id="edit_ifsc_code" value="{{ staff.ifsc_code or '' }}">
+                    <div class="field-error edit-only" id="err_ifsc_code"></div>
+                </div>
+            </div>
+            <div class="col-12 col-md-4">
+                <div class="detail-card payroll-accent-card payroll-accent-bank">
+                    <div class="detail-label">Bank Name</div>
+                    <div class="detail-value view-only {{ 'muted' if not staff.bank_name else '' }}">{{ staff.bank_name or 'Not on file' }}</div>
+                    <input type="text" class="form-control edit-only" id="edit_bank_name" value="{{ staff.bank_name or '' }}">
+                    <div class="field-error edit-only" id="err_bank_name"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pay -->
+    <div class="detail-group">
+        <div class="section-subheading">Pay</div>
+        <div class="row g-3">
+            <div class="col-12 col-md-6">
+                <div class="detail-card payroll-accent-card payroll-accent-pay">
+                    <div class="d-flex justify-content-between align-items-start view-only">
+                        <div class="detail-label mb-0">Actual Salary</div>
+                        <div class="pay-view-toggle" id="payViewToggle">
+                            <button type="button" class="active" data-view="monthly">Monthly</button>
+                            <button type="button" data-view="day">Per Day</button>
+                            <button type="button" data-view="hour">Per Hour</button>
+                        </div>
+                    </div>
+                    <div class="view-only">
+                        <div class="detail-value mt-1" id="payViewValue">{{ '₹{:,.2f}'.format(staff.effective_salary|float) if staff.effective_salary else 'Not set' }}</div>
+                        <div class="small text-muted" id="payViewNote">Monthly salary.</div>
+                        <div class="pay-day-basis-toggle" id="payDayBasisToggle">
+                            <span class="basis-label">Basis:</span>
+                            <div class="basis-group">
+                                <button type="button" class="active" data-basis="30">30 days</button>
+                                <button type="button" data-basis="31">31 days</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="detail-label edit-only">Actual Salary</div>
+                    <input type="number" min="0.01" step="0.01" class="form-control edit-only" id="edit_salary" value="{{ staff.effective_salary or '' }}">
+                    <div class="field-error edit-only" id="err_salary"></div>
+                </div>
+            </div>
+            <div class="col-12 col-md-6">
+                <div class="detail-card payroll-accent-card payroll-accent-pay">
+                    <div class="detail-label">Standard Hours/Day</div>
+                    <div class="detail-value" id="effectiveHoursValue">{{ staff.effective_standard_hours|hrs_min }}/day</div>
+                    <div class="small text-muted" id="effectiveHoursSource">
+                        {{ 'From working timings below' if staff.work_start_time and staff.work_end_time else 'Default (timings not configured)' }}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    </div>
+    <!-- /editableFields -->
+
+    <!-- Working Timings -->
+    <div class="card mb-3">
+        <div class="card-header"><h5 class="card-title mb-0 section-header-label"><i class="ri-time-line icon me-2"></i>Working Timings</h5></div>
+        <div class="card-body">
+            <p class="text-muted small mb-3">
+                Standard Hours/Day is calculated as (End Time − Start Time) − Break Duration.
+                Leave these unset to keep the default of 10 hrs/day.
+            </p>
+            <div class="row g-3">
+                <div class="col-12 col-md-4">
+                    <label class="form-label d-block">Start Time</label>
+                    <div class="d-flex gap-2">
+                        <select class="form-select timing-select" id="start_hour">
+                            {% for h in range(1, 13) %}<option value="{{ h }}" {{ 'selected' if start_hour12 == h else '' }}>{{ h }}</option>{% endfor %}
+                        </select>
+                        <select class="form-select timing-select" id="start_minute">
+                            {% for m in [0,5,10,15,20,25,30,35,40,45,50,55] %}<option value="{{ m }}" {{ 'selected' if start_minute == m else '' }}>{{ '%02d'|format(m) }}</option>{% endfor %}
+                        </select>
+                        <select class="form-select timing-select" id="start_ampm">
+                            <option value="AM" {{ 'selected' if start_ampm == 'AM' or start_ampm is none else '' }}>AM</option>
+                            <option value="PM" {{ 'selected' if start_ampm == 'PM' else '' }}>PM</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="col-12 col-md-4">
+                    <label class="form-label d-block">End Time</label>
+                    <div class="d-flex gap-2">
+                        <select class="form-select timing-select" id="end_hour">
+                            {% for h in range(1, 13) %}<option value="{{ h }}" {{ 'selected' if end_hour12 == h else '' }}>{{ h }}</option>{% endfor %}
+                        </select>
+                        <select class="form-select timing-select" id="end_minute">
+                            {% for m in [0,5,10,15,20,25,30,35,40,45,50,55] %}<option value="{{ m }}" {{ 'selected' if end_minute == m else '' }}>{{ '%02d'|format(m) }}</option>{% endfor %}
+                        </select>
+                        <select class="form-select timing-select" id="end_ampm">
+                            <option value="AM" {{ 'selected' if end_ampm == 'AM' else '' }}>AM</option>
+                            <option value="PM" {{ 'selected' if end_ampm == 'PM' or end_ampm is none else '' }}>PM</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="col-12 col-md-4">
+                    <label class="form-label d-block">Break Duration</label>
+                    <div class="d-flex gap-2 align-items-center">
+                        <select class="form-select timing-select" id="break_hours">
+                            {% for h in range(0, 5) %}<option value="{{ h }}" {{ 'selected' if break_hours == h else '' }}>{{ h }}</option>{% endfor %}
+                        </select>
+                        <span class="text-muted small">hr</span>
+                        <select class="form-select timing-select" id="break_minutes">
+                            {% for m in [0,5,10,15,20,25,30,35,40,45,50,55] %}<option value="{{ m }}" {{ 'selected' if break_minutes_part == m else '' }}>{{ '%02d'|format(m) }}</option>{% endfor %}
+                        </select>
+                        <span class="text-muted small">min</span>
+                    </div>
+                </div>
+            </div>
+            <div class="mt-3">
+                <span class="text-muted small">Currently:</span>
+                <strong id="timingsSummary">
+                    {% if staff.work_start_time and staff.work_end_time %}
+                    {{ staff.work_start_time|time12 }} – {{ staff.work_end_time|time12 }}, break {{ (staff.work_break_minutes / 60)|hrs_min if staff.work_break_minutes else '0 min' }}
+                    {% else %}
+                    Not configured (using default)
+                    {% endif %}
+                </strong>
+            </div>
+            <div class="mt-3">
+                <button type="button" class="btn btn-primary btn-sm" id="saveTimingsBtn">
+                    <i class="ri-save-line icon me-1"></i>Save Working Timings
+                </button>
+            </div>
+            <div id="timingsFeedback" class="mt-2"></div>
+        </div>
+    </div>
+
+    <!-- Payment History -->
+    <div class="card mb-3">
+        <div class="card-header"><h5 class="card-title mb-0 section-header-label"><i class="ri-history-line icon me-2"></i>Payment History</h5></div>
+        <div class="card-body p-0">
+            {% if history %}
+            <div class="table-responsive">
+                <table class="table table-hover mb-0 payment-history-table">
+                    <thead>
+                        <tr>
+                            <th>Period</th>
+                            <th class="col-num">Total Days</th>
+                            <th class="col-num">Leaves</th>
+                            <th class="col-num">Payable Days</th>
+                            <th class="col-num">Working Hours</th>
+                            <th class="col-num">Actual Salary</th>
+                            <th class="col-num">Pay</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for h in history %}
+                        <tr>
+                            <td>{{ h.start_date.strftime('%b %d') }} – {{ h.end_date.strftime('%b %d, %Y') }}</td>
+                            <td class="col-num">{{ h.total_days }}</td>
+                            <td class="leaves-cell">
+                                {{ '%.1f'|format(h.leave_days) if h.leave_days is not none else '0.0' }}
+                                {% if h.leave_dates %}
+                                <details class="leave-dates-details">
+                                    <summary>{{ h.leave_dates|length }} date{{ 's' if h.leave_dates|length != 1 else '' }}</summary>
+                                    <div class="leave-dates-chip-list">
+                                        {% for ld in h.leave_dates|sort(attribute='date') %}
+                                        <span class="leave-date-chip-sm{{ ' half' if ld.half else '' }}">{{ ld.date|date_short }}{{ ' (half)' if ld.half else '' }}</span>
+                                        {% endfor %}
+                                    </div>
+                                </details>
+                                {% endif %}
+                            </td>
+                            <td class="col-num">{{ '%.1f'|format(h.payable_days) if h.payable_days is not none else '—' }}</td>
+                            <td class="col-num text-muted">{{ h.total_working_hours|hrs_min if h.total_working_hours is not none else '—' }}</td>
+                            <td class="col-num">₹{{ '{:,.2f}'.format(h.gross_pay|float) }}</td>
+                            <td class="col-num fw-bold text-success">₹{{ '{:,.2f}'.format(h.net_pay|float) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center text-muted py-4">No payment history yet — this is their first cycle.</div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Per-field copy-to-clipboard — each button copies only its own field's
+// value (data-copy-value) and shows a brief "Copied" tooltip on that same
+// button, never a shared/global indicator.
+window.wireCopyBtn = function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    var btn = e.currentTarget;
+    var value = btn.dataset.copyValue || '';
+    var tooltip = btn.querySelector('.copy-tooltip');
+    function showCopied() {
+        if (!tooltip) return;
+        tooltip.classList.add('show');
+        setTimeout(function () { tooltip.classList.remove('show'); }, 1200);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(showCopied).catch(function () {
+            fallbackCopy(value);
+            showCopied();
+        });
+    } else {
+        fallbackCopy(value);
+        showCopied();
+    }
+};
+document.querySelectorAll('.copy-btn').forEach(function (btn) {
+    btn.addEventListener('click', window.wireCopyBtn);
+});
+
+function fallbackCopy(value) {
+    var ta = document.createElement('textarea');
+    ta.value = value;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+}
+
+(function () {
+    var toggle = document.getElementById('activeToggle');
+    var label = document.getElementById('activeStatusLabel');
+    toggle.addEventListener('change', function () {
+        var staffId = toggle.dataset.staffId;
+        var checked = toggle.checked;
+        toggle.disabled = true;
+        fetch(`/payroll/staff/${staffId}/toggle-active`, { method: 'POST' })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                toggle.disabled = false;
+                if (data.success) {
+                    label.textContent = data.is_active ? 'Active' : 'Inactive';
+                    toggle.checked = data.is_active;
+                    // profile-header's background is deliberately the same
+                    // plain surface color regardless of active/inactive —
+                    // no class toggle needed here anymore.
+                } else {
+                    toggle.checked = !checked;
+                    alert(data.message || 'Error updating status.');
+                }
+            })
+            .catch(function () {
+                toggle.disabled = false;
+                toggle.checked = !checked;
+                alert('Network error updating status.');
+            });
+    });
+})();
+
+// Unified Edit/Save/Cancel for Contact, Bank, and Salary — Save writes only
+// to payroll_profile_overrides (never staff.*), per the confirmed policy:
+// Payroll keeps its own corrected view of these fields without touching
+// the Staff record. Phone reuses the digits/+/- only restriction.
+(function () {
+    var staffId = document.getElementById('activeToggle').dataset.staffId;
+    var wrapper = document.getElementById('editableFields');
+    var editBtn = document.getElementById('editProfileBtn');
+    var saveBtn = document.getElementById('saveProfileBtn');
+    var cancelBtn = document.getElementById('cancelProfileBtn');
+    var feedback = document.getElementById('editProfileFeedback');
+
+    var fieldIds = ['email', 'phone', 'bank_account_number', 'ifsc_code', 'bank_name', 'salary'];
+
+    function fieldEl(name) { return document.getElementById('edit_' + name); }
+    function errEl(name) { return document.getElementById('err_' + name); }
+    function warnEl(name) { return document.getElementById('warn_' + name); }
+
+    function snapshot() {
+        var values = {};
+        fieldIds.forEach(function (name) { values[name] = fieldEl(name).value; });
+        return values;
+    }
+    var originals = snapshot();
+
+    function clearErrors() {
+        fieldIds.forEach(function (name) {
+            var el = errEl(name);
+            if (el) el.textContent = '';
+            var w = warnEl(name);
+            if (w) w.textContent = '';
+        });
+    }
+
+    function enterEditMode() {
+        wrapper.classList.add('profile-editing');
+        editBtn.classList.add('d-none');
+        saveBtn.classList.remove('d-none');
+        cancelBtn.classList.remove('d-none');
+        clearErrors();
+        feedback.innerHTML = '';
+    }
+
+    function exitEditMode() {
+        wrapper.classList.remove('profile-editing');
+        editBtn.classList.remove('d-none');
+        saveBtn.classList.add('d-none');
+        cancelBtn.classList.add('d-none');
+    }
+
+    editBtn.addEventListener('click', enterEditMode);
+
+    cancelBtn.addEventListener('click', function () {
+        fieldIds.forEach(function (name) { fieldEl(name).value = originals[name]; });
+        clearErrors();
+        feedback.innerHTML = '';
+        exitEditMode();
+    });
+
+    // Phone: digits only, capped at exactly 10, and the FIRST digit must be
+    // 6/7/8/9 (Indian mobile format) — digits 2-10 are unrestricted.
+    // Non-digit keys are blocked at type time; an invalid first digit is
+    // blocked at type time too (only when typed AT position 0 — pasting a
+    // bad number is instead caught by validatePhone(), which shows the
+    // specific error rather than silently mangling pasted input). The input
+    // handler strips/truncates so a paste (or a keypress landing between
+    // handlers) can never leave more than 10 digits in the field, i.e. an
+    // 11th digit is a no-op rather than "type it then error afterward".
+    var phoneInput = fieldEl('phone');
+    phoneInput.addEventListener('keypress', function (e) {
+        var ch = e.key;
+        if (ch.length !== 1 || !/[0-9]/.test(ch)) { e.preventDefault(); return; }
+        if (phoneInput.selectionStart === 0 && !/[6-9]/.test(ch)) e.preventDefault();
+    });
+    phoneInput.addEventListener('input', function () {
+        var cleaned = phoneInput.value.replace(/[^0-9]/g, '').slice(0, 10);
+        if (cleaned !== phoneInput.value) phoneInput.value = cleaned;
+        validatePhone();
+    });
+    phoneInput.addEventListener('blur', validatePhone);
+
+    // Heuristic-only nudge, run ONLY once the hard rules above already
+    // pass (exactly 10 digits, valid first digit) — flags a placeholder-
+    // looking number (all one digit, a repeating 2-digit pair, or a
+    // straight ascending/descending sequence) without ever blocking Save;
+    // the user can confirm it's genuinely correct and move on.
+    function suspiciousPhonePattern(val) {
+        if (!/^[0-9]{10}$/.test(val)) return false;
+        if (/^(\d)\1{9}$/.test(val)) return true;
+        var pair = val.slice(0, 2);
+        if (pair.repeat(5) === val) return true;
+        var ascending = true, descending = true;
+        for (var i = 1; i < val.length; i++) {
+            var prev = parseInt(val[i - 1], 10), cur = parseInt(val[i], 10);
+            if ((cur - prev + 10) % 10 !== 1) ascending = false;
+            if ((prev - cur + 10) % 10 !== 1) descending = false;
+        }
+        return ascending || descending;
+    }
+
+    // Single source of truth for phone validation, called on blur, on every
+    // keystroke (so the message updates live), and again from
+    // validateBeforeSave() as the final belt-and-suspenders check. The
+    // first-digit check runs BEFORE the length check — an invalid first
+    // digit is the more fundamental problem, so it wins when both apply.
+    // Returns the HARD error only (or null) — the soft pattern warning is
+    // set as a side effect and never blocks Save.
+    function validatePhone() {
+        var val = phoneInput.value;
+        var el = errEl('phone');
+        var warn = warnEl('phone');
+        var msg = null;
+        if (val) {
+            if (!/^[6-9]/.test(val)) {
+                msg = 'Phone number must start with 6, 7, 8, or 9.';
+            } else if (val.length !== 10) {
+                msg = "Phone number must be 10 digits — you've entered " + val.length + ".";
+            }
+        }
+        if (warn) {
+            warn.textContent = (!msg && suspiciousPhonePattern(val))
+                ? "⚠️ This looks like a placeholder number — please confirm it's correct."
+                : '';
+        }
+        if (msg) {
+            if (el) el.textContent = msg;
+            return msg;
+        }
+        if (el) el.textContent = '';
+        return null;
+    }
+
+    // Bank Account Number: digits only — same type/paste-time blocking
+    // pattern as Phone above. Length is deliberately unrestricted (account
+    // number length varies by bank); the server enforces the same
+    // digits-only rule (never trust client-side validation alone).
+    var bankAccountInput = fieldEl('bank_account_number');
+    bankAccountInput.addEventListener('keypress', function (e) {
+        var ch = e.key;
+        if (ch.length === 1 && !/[0-9]/.test(ch)) e.preventDefault();
+    });
+    bankAccountInput.addEventListener('input', function () {
+        var cleaned = bankAccountInput.value.replace(/[^0-9]/g, '');
+        if (cleaned !== bankAccountInput.value) bankAccountInput.value = cleaned;
+    });
+
+    // Bank Name: letters and spaces only (multi-word names like "State Bank
+    // of India") — same pattern again, also enforced server-side.
+    var bankNameInput = fieldEl('bank_name');
+    bankNameInput.addEventListener('keypress', function (e) {
+        var ch = e.key;
+        if (ch.length === 1 && !/[A-Za-z ]/.test(ch)) e.preventDefault();
+    });
+    bankNameInput.addEventListener('input', function () {
+        var cleaned = bankNameInput.value.replace(/[^A-Za-z ]/g, '');
+        if (cleaned !== bankNameInput.value) bankNameInput.value = cleaned;
+    });
+
+    // Client-side re-check run immediately on Save, before any network
+    // request fires — covers a pasted value that bypassed the real-time
+    // filters above (e.g. a paste event landing between keypress/input
+    // handlers) and gives instant feedback with no round trip. This is
+    // belt-and-suspenders: the server (save_profile_override) re-validates
+    // the exact same rules independently and is the real source of truth,
+    // since client-side validation alone can always be bypassed.
+    function validateBeforeSave() {
+        var errs = {};
+        var phoneErr = validatePhone();
+        if (phoneErr) errs.phone = phoneErr;
+        var bankAccountVal = bankAccountInput.value;
+        if (bankAccountVal && !/^[0-9]+$/.test(bankAccountVal)) {
+            errs.bank_account_number = 'Bank account number can only contain numbers.';
+        }
+        var bankNameVal = bankNameInput.value;
+        if (bankNameVal && !/^[A-Za-z ]+$/.test(bankNameVal)) {
+            errs.bank_name = 'Bank name can only contain letters.';
+        }
+        return errs;
+    }
+
+    saveBtn.addEventListener('click', function () {
+        clearErrors();
+        feedback.innerHTML = '';
+
+        // All fields are validated up front and EVERY error is shown at
+        // once (not just the first one hit) — and if anything fails, the
+        // save request never fires at all, so a valid field can never get
+        // saved while an invalid sibling field is silently dropped.
+        var localErrors = validateBeforeSave();
+        if (Object.keys(localErrors).length) {
+            Object.keys(localErrors).forEach(function (name) {
+                var el = errEl(name);
+                if (el) el.textContent = localErrors[name];
+            });
+            feedback.innerHTML = '<div class="alert alert-danger py-2 mb-0">Please fix the highlighted fields.</div>';
+            return;
+        }
+
+        saveBtn.disabled = true;
+        var originalText = saveBtn.innerHTML;
+        saveBtn.innerHTML = '<i class="ri-loader-4-line icon me-1"></i>Saving...';
+
+        var body = new URLSearchParams();
+        fieldIds.forEach(function (name) { body.set(name, fieldEl(name).value); });
+
+        fetch(`/payroll/staff/${staffId}/profile-override`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body
+        })
+        .then(function (r) { return r.json().then(function (data) { return { status: r.status, data: data }; }); })
+        .then(function (result) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = originalText;
+            var data = result.data;
+            if (data.success) {
+                var s = data.staff;
+
+                function syncField(name, displayText, isEmpty) {
+                    var card = fieldEl(name).closest('.detail-card');
+                    var valueEl = card.querySelector('.view-only .detail-value') || card.querySelector('.detail-value.view-only');
+                    if (valueEl) {
+                        valueEl.textContent = displayText;
+                        valueEl.classList.toggle('muted', !!isEmpty);
+                    }
+                    var copyBtn = card.querySelector('.copy-btn');
+                    if (!isEmpty) {
+                        if (!copyBtn && valueEl) {
+                            copyBtn = document.createElement('button');
+                            copyBtn.type = 'button';
+                            copyBtn.className = 'copy-btn';
+                            copyBtn.title = 'Copy';
+                            copyBtn.innerHTML = '<i class="ri-file-copy-line icon"></i><span class="copy-tooltip">Copied</span>';
+                            copyBtn.addEventListener('click', window.wireCopyBtn);
+                            valueEl.parentNode.appendChild(copyBtn);
+                        }
+                        if (copyBtn) copyBtn.dataset.copyValue = displayText;
+                    } else if (copyBtn) {
+                        copyBtn.remove();
+                    }
+                }
+
+                syncField('email', s.email || '—', !s.email);
+                syncField('phone', s.phone || '—', !s.phone);
+                syncField('bank_account_number', s.bank_account_number || 'Not on file', !s.bank_account_number);
+                syncField('ifsc_code', s.ifsc_code || 'Not on file', !s.ifsc_code);
+
+                var bankNameEl = fieldEl('bank_name').closest('.detail-card').querySelector('.detail-value.view-only');
+                bankNameEl.textContent = s.bank_name || 'Not on file';
+                bankNameEl.classList.toggle('muted', !s.bank_name);
+
+                if (window.updatePayViewSalary) window.updatePayViewSalary(s.effective_salary);
+
+                // Re-sync the EDIT inputs themselves (not just the view-only
+                // text above) from what the server just confirmed is
+                // actually in the database — e.g. ifsc_code is upper-cased
+                // server-side, so the input could otherwise keep showing the
+                // pre-save casing the user typed. Without this, `originals`
+                // below would snapshot stale input values instead of the
+                // real persisted ones, so Cancel/the next Edit session could
+                // silently drift from the DB.
+                fieldEl('email').value = s.email || '';
+                fieldEl('phone').value = s.phone || '';
+                fieldEl('bank_account_number').value = s.bank_account_number || '';
+                fieldEl('ifsc_code').value = s.ifsc_code || '';
+                fieldEl('bank_name').value = s.bank_name || '';
+                if (s.effective_salary !== null && s.effective_salary !== undefined) {
+                    fieldEl('salary').value = s.effective_salary;
+                }
+
+                originals = snapshot();
+                feedback.innerHTML = '<div class="alert alert-success py-2 mb-0">Saved.</div>';
+                exitEditMode();
+            } else if (data.errors) {
+                Object.keys(data.errors).forEach(function (name) {
+                    var el = errEl(name);
+                    if (el) el.textContent = data.errors[name];
+                });
+                feedback.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + (data.message || 'Please fix the highlighted fields.') + '</div>';
+            } else {
+                feedback.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + (data.message || 'Error saving changes.') + '</div>';
+            }
+        })
+        .catch(function () {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = originalText;
+            feedback.innerHTML = '<div class="alert alert-danger py-2 mb-0">Network error saving changes.</div>';
+        });
+    });
+})();
+
+// Salary view: Monthly / Per Day / Per Hour, with an explicit 30-day or
+// 31-day basis for Per Day (and Per Hour, which derives from it) — instead
+// of silently using whatever the current calendar month happens to be.
+(function () {
+    var toggle = document.getElementById('payViewToggle');
+    if (!toggle) return;
+    var basisToggle = document.getElementById('payDayBasisToggle');
+    var monthlySalary = {{ (staff.effective_salary or 0)|float }};
+    var standardHours = {{ (staff.effective_standard_hours or 0)|float }};
+    var dayBasis = 30;
+
+    function inr(v) { return '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+    var valueEl = document.getElementById('payViewValue');
+    var noteEl = document.getElementById('payViewNote');
+    var currentView = 'monthly';
+
+    function render() {
+        toggle.querySelectorAll('button').forEach(function (b) { b.classList.toggle('active', b.dataset.view === currentView); });
+        basisToggle.classList.toggle('show', currentView === 'day' || currentView === 'hour');
+
+        if (!monthlySalary) {
+            valueEl.textContent = 'Not set';
+            noteEl.textContent = 'Monthly salary.';
+            return;
+        }
+        var perDay = monthlySalary / dayBasis;
+        var perHour = standardHours ? (perDay / standardHours) : 0;
+
+        if (currentView === 'monthly') {
+            valueEl.textContent = inr(monthlySalary);
+            noteEl.textContent = 'Monthly salary.';
+        } else if (currentView === 'day') {
+            valueEl.textContent = inr(perDay);
+            noteEl.textContent = 'Monthly salary ÷ ' + dayBasis + ' days.';
+        } else {
+            valueEl.textContent = standardHours ? inr(perHour) : 'Not set';
+            noteEl.textContent = standardHours
+                ? 'Per Day (÷' + dayBasis + ') ÷ ' + standardHours.toFixed(1) + ' hr Standard Working Hours/Day.'
+                : 'Set Standard Working Hours/Day below to see a Per Hour rate.';
+        }
+    }
+
+    toggle.querySelectorAll('button').forEach(function (b) {
+        b.addEventListener('click', function () { currentView = b.dataset.view; render(); });
+    });
+    basisToggle.querySelectorAll('.basis-group button').forEach(function (b) {
+        b.addEventListener('click', function () {
+            dayBasis = parseInt(b.dataset.basis, 10);
+            basisToggle.querySelectorAll('.basis-group button').forEach(function (x) { x.classList.remove('active'); });
+            b.classList.add('active');
+            render();
+        });
+    });
+
+    render();
+
+    window.updatePayViewStandardHours = function (newStandardHours) {
+        standardHours = parseFloat(newStandardHours) || 0;
+        render();
+    };
+    window.updatePayViewSalary = function (newSalary) {
+        monthlySalary = parseFloat(newSalary) || 0;
+        render();
+    };
+})();
+
+(function () {
+    var saveBtn = document.getElementById('saveTimingsBtn');
+    var staffId = document.getElementById('activeToggle').dataset.staffId;
+    var feedback = document.getElementById('timingsFeedback');
+
+    function to24Hour(hour12, ampm) {
+        hour12 = parseInt(hour12, 10);
+        if (ampm === 'AM') { return hour12 === 12 ? 0 : hour12; }
+        return hour12 === 12 ? 12 : hour12 + 12;
+    }
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
+    saveBtn.addEventListener('click', function () {
+        saveBtn.disabled = true;
+        var originalText = saveBtn.innerHTML;
+        saveBtn.innerHTML = '<i class="ri-loader-4-line icon me-1"></i>Saving...';
+
+        var startH24 = to24Hour(document.getElementById('start_hour').value, document.getElementById('start_ampm').value);
+        var startMin = document.getElementById('start_minute').value;
+        var endH24 = to24Hour(document.getElementById('end_hour').value, document.getElementById('end_ampm').value);
+        var endMin = document.getElementById('end_minute').value;
+        var breakHours = parseInt(document.getElementById('break_hours').value, 10) || 0;
+        var breakMins = parseInt(document.getElementById('break_minutes').value, 10) || 0;
+
+        fetch(`/payroll/staff/${staffId}/working-timings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+                work_start_time: pad(startH24) + ':' + pad(parseInt(startMin, 10)),
+                work_end_time: pad(endH24) + ':' + pad(parseInt(endMin, 10)),
+                work_break_minutes: (breakHours * 60 + breakMins)
+            })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = originalText;
+            if (data.success) {
+                feedback.innerHTML = '<div class="alert alert-success py-2 mb-0">Working timings saved.</div>';
+                document.getElementById('effectiveHoursValue').textContent = data.effective_standard_hours_display + '/day';
+                document.getElementById('effectiveHoursSource').textContent =
+                    data.is_configured ? 'From working timings below' : 'Default (timings not configured)';
+                document.getElementById('timingsSummary').textContent = data.timings_summary;
+                if (window.updatePayViewStandardHours) window.updatePayViewStandardHours(data.effective_standard_hours);
+            } else {
+                feedback.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + (data.message || 'Error saving working timings.') + '</div>';
+            }
+        })
+        .catch(function () {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = originalText;
+            feedback.innerHTML = '<div class="alert alert-danger py-2 mb-0">Network error saving working timings.</div>';
+        });
+    });
+})();
+</script>
+{% endblock %}

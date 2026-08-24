@@ -1,0 +1,125 @@
+{# AJAX-refreshable partial: banner + stats + employee table for one payroll
+   cycle. Included by view.html inside #cycleContent, and re-fetched wholesale
+   after an individual Save so the page updates live with no full-page
+   reload. Needs `cycle`, `entries`, `totals`, `banner` in context.
+
+   Two-state system only: every employee is Pending (no entry) or Saved (has
+   an entry — always editable, no locking, no bulk finalize action). #}
+
+{% if banner.is_fully_saved %}
+<div class="cycle-banner saved">
+    <div class="cycle-banner-icon"><i class="ri-checkbox-circle-fill icon" aria-hidden="true"></i></div>
+    <div class="cycle-banner-main">
+        <div class="cycle-banner-heading">
+            <span class="cycle-banner-month">{{ cycle.name }}</span>
+            <span class="cycle-banner-daterange"><span class="cycle-banner-sep" aria-hidden="true">·</span> {{ cycle.start_date.strftime('%b %d, %Y') }} – {{ cycle.end_date.strftime('%b %d, %Y') }}</span>
+            <span class="cycle-banner-pill saved">Saved</span>
+        </div>
+        <div class="cycle-banner-sub">
+            {{ banner.saved_count }} Saved
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="cycle-banner pending">
+    <div class="cycle-banner-icon"><i class="ri-time-line icon" aria-hidden="true"></i></div>
+    <div class="cycle-banner-main">
+        <div class="cycle-banner-heading">
+            <span class="cycle-banner-month">{{ cycle.name }}</span>
+            <span class="cycle-banner-daterange"><span class="cycle-banner-sep" aria-hidden="true">·</span> {{ cycle.start_date.strftime('%b %d, %Y') }} – {{ cycle.end_date.strftime('%b %d, %Y') }}</span>
+            <span class="cycle-banner-pill pending">Pending</span>
+        </div>
+        <div class="cycle-banner-sub">
+            {{ banner.saved_count }} Saved, {{ banner.pending_count }} Pending
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md">
+        <div class="card h-100 payroll-accent-card payroll-accent-total-employees"><div class="card-body py-3">
+            <div class="text-muted small">Total Employees</div>
+            <div class="fs-4 fw-bold">{{ totals.total_employees }}</div>
+        </div></div>
+    </div>
+    <div class="col-6 col-md">
+        <div class="card h-100 payroll-accent-card payroll-accent-completed"><div class="card-body py-3">
+            <div class="text-muted small">Completed (Saved)</div>
+            <div class="fs-4 fw-bold">{{ totals.calculated_count }} / {{ totals.total_employees }}</div>
+        </div></div>
+    </div>
+    <div class="col-6 col-md">
+        <div class="card h-100 payroll-accent-card payroll-accent-total-pay"><div class="card-body py-3">
+            <div class="text-muted small">Total Pay</div>
+            <div class="fs-4 fw-bold">₹{{ '{:,.2f}'.format(totals.total_net_pay) }}</div>
+        </div></div>
+    </div>
+</div>
+
+{% if entries %}
+<div class="card">
+    <div class="table-responsive">
+        <table class="table table-striped table-hover mb-0 emp-table">
+            <thead>
+                <tr>
+                    <th>Employee ID</th><th>Name</th><th>Position</th><th>Department</th><th>Location</th>
+                    <th class="text-end">Working Days</th><th class="text-end">Leaves</th>
+                    <th class="text-end">Pay</th>
+                    <th class="text-center">Status</th><th class="text-center">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for e in entries %}
+                <tr class="{{ 'emp-row-pending' if not e.entry_id else '' }} {{ 'emp-row-inactive' if not e.is_active else '' }}">
+                    <td>{{ e.employee_id }}</td>
+                    <td><strong>{{ e.first_name }} {{ e.last_name }}</strong>{% if not e.is_active %} <span class="badge status-chip-inactive">Inactive</span>{% endif %}</td>
+                    <td>{{ e.position_title or '—' }}</td>
+                    <td>{{ e.department_name or '—' }}</td>
+                    <td>{{ e.location_name or '—' }}</td>
+                    <td class="text-end">{{ e.total_days if e.entry_id else '—' }}</td>
+                    <td class="text-end">{{ '%.1f'|format(e.leave_days) if e.entry_id else '—' }}</td>
+                    <td class="text-end fw-bold text-success">{{ '₹{:,.0f}'.format(e.net_pay|float) if e.entry_id else '—' }}</td>
+                    <td class="text-center">
+                        {% if e.entry_id %}
+                        <span class="badge status-badge-saved">Saved</span>
+                        {% else %}
+                        <span class="badge status-badge-pending">Pending</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-center">
+                        <div class="d-inline-flex gap-2 align-items-center action-btns">
+                            {# `origin`/`hist_year`/`hist_location` are only ever set when this
+                               partial is included from the standalone Cycle Detail page
+                               (view_payroll_cycle) — carried forward as `cycle_origin` so a
+                               Cycle Detail page itself reached from Pay Calendars History keeps
+                               that level in Employee Profile's breadcrumb instead of losing it. #}
+                            <a href="{{ url_for('payroll.employee_profile', staff_id=e.staff_id, from_cycle=cycle.id, origin=origin_page|default('cycle_detail'), location=(location_filter|default('')) or None, cycle_origin=(origin if origin is defined else None), hist_year=(hist_year if hist_year is defined else None), hist_location=(hist_location if hist_location is defined else None)) }}"
+                               class="btn btn-sm btn-outline-secondary">
+                                <i class="ri-eye-line icon me-1"></i>View
+                            </a>
+                            {% if e.entry_id %}
+                            <button type="button" class="btn btn-sm btn-outline-secondary"
+                                    onclick="openCalculator('{{ cycle.id }}', '{{ e.staff_id }}', '{{ (e.first_name ~ ' ' ~ e.last_name)|e }}')">
+                                <i class="ri-pencil-line icon me-1"></i>Edit
+                            </button>
+                            {% else %}
+                            <button type="button" class="btn btn-sm btn-primary"
+                                    onclick="openCalculator('{{ cycle.id }}', '{{ e.staff_id }}', '{{ (e.first_name ~ ' ' ~ e.last_name)|e }}')">
+                                <i class="ri-calculator-line icon me-1"></i>Configure
+                            </button>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+<div class="text-center text-muted py-5">
+    <i class="ri-group-line icon" style="font-size:3rem;"></i>
+    <h5 class="mt-3">No Active Employees</h5>
+</div>
+{% endif %}

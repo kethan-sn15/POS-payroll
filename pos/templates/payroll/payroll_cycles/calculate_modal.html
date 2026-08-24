@@ -1,0 +1,477 @@
+{# AJAX partial: Pay Calculator for one employee within one cycle. Loaded into
+   #calculatorModalBody by openCalculator() in payroll_cycles/view.html.
+   Always uses its own Pay Calendar's full period (cycle.start_date -
+   cycle.end_date) as Total Days — no manual From/To entry. #}
+
+<style>
+/* Medium, compact size — proportional to its column, not a full-width block.
+   Sized entirely in rem (not px) so the calendar grid, its cells, and the
+   half-day tick badge all scale together as one unit at any zoom level —
+   mixing px and rem here was the root cause of the tick badge drifting
+   slightly off the cell's corner at non-100% zoom (rounding happens
+   independently for each unit type). */
+.leave-calendar-card { border: 1px solid var(--sns-border); border-radius: 12px; padding: .6rem; background: var(--sns-surface); max-width: 17.5rem; }
+.leave-calendar-nav { text-align: center; font-weight: 700; margin-bottom: .4rem; }
+.leave-calendar-weekdays, .leave-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: .125rem; }
+.leave-calendar-weekdays span { text-align: center; font-size: .65rem; color: var(--sns-muted); font-weight: 700; }
+.leave-day {
+    position: relative; width: 2rem; height: 2rem; display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; font-size: .74rem; cursor: pointer; border: 1px solid transparent; background: transparent;
+    color: var(--sns-ink); padding: 0;
+}
+/* Unselected cells get the light hover tint; a MARKED (selected) date must
+   never lose its solid fill on hover — that previously made a selected date
+   look empty/unmarked mid-hover, since the generic hover rule overrode it
+   with the same light tint an unselected cell shows. Selected dates instead
+   darken slightly on hover, staying visually distinct from both the
+   unselected and disabled states at every moment. */
+.leave-day:hover:not(.leave-day-disabled):not(.leave-day-selected) { background: var(--sns-primary-soft); }
+.leave-day-disabled { visibility: hidden; cursor: default; }
+.leave-day-selected { background: var(--sns-primary); color: #fff; font-weight: 700; box-shadow: inset 0 0 0 2px var(--sns-primary-dark); }
+.leave-day-selected:hover { background: var(--sns-primary-dark); }
+.leave-day-selected.leave-day-half { background: #9fd0c1; color: var(--sns-ink); box-shadow: inset 0 0 0 2px #d1a860; }
+.leave-day-selected.leave-day-half:hover { background: #8bc4b1; }
+/* Half-day toggle tick — only shown on a selected date, tucked in the corner
+   so it doesn't compete visually with the day number. */
+.leave-day-half-tick {
+    position: absolute; bottom: -.1875rem; right: -.1875rem; width: .875rem; height: .875rem; border-radius: 50%;
+    background: #fff; border: 1px solid var(--sns-border); font-size: .5625rem; line-height: .75rem;
+    display: flex; align-items: center; justify-content: center; color: var(--sns-muted);
+}
+.leave-day-selected .leave-day-half-tick { display: flex; }
+.leave-day-half .leave-day-half-tick { background: #e8c896; border-color: #d1a860; color: #6b4e0f; }
+.leave-chip { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .55rem; border-radius: 999px; font-size: .74rem; border: 1px solid var(--sns-border); background: var(--sns-surface); }
+.leave-chip.leave-chip-half { background: #fdf2e3; border-color: #e8c896; }
+.leave-chip .remove { cursor: pointer; opacity: .6; }
+.leave-chip .remove:hover { opacity: 1; }
+
+/* Right-column live summary — stacked label/value rows next to the calendar. */
+.calc-summary-list { border: 1px solid var(--sns-border); border-radius: 12px; background: var(--sns-surface); overflow: hidden; }
+.calc-summary-row { display: flex; justify-content: space-between; align-items: center; padding: .65rem .9rem; border-bottom: 1px solid var(--sns-border); }
+.calc-summary-row:last-child { border-bottom: none; }
+.calc-summary-row.calc-summary-final { background: var(--sns-primary-soft); }
+.calc-summary-label { font-size: .82rem; color: var(--sns-muted); }
+.calc-summary-value { font-weight: 700; color: var(--sns-ink); font-size: .95rem; }
+.calc-summary-final .calc-summary-value { font-size: 1.15rem; color: var(--sns-primary-dark); }
+
+.payroll-info-icon { color: var(--sns-muted); cursor: help; font-size: .9rem; margin-left: .3rem; vertical-align: middle; }
+.payroll-info-icon:hover { color: var(--sns-primary-dark); }
+</style>
+
+<!-- Employee basics + bank details (read-only reference) -->
+<div class="card mb-3">
+    <div class="card-header">
+        <h6 class="card-title mb-0"><i class="ri-user-line icon me-2"></i>Employee</h6>
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-6 col-md-3">
+                <div class="small text-muted">Employee ID</div>
+                <div class="fw-bold">{{ staff.employee_id }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="small text-muted">Name</div>
+                <div class="fw-bold">{{ staff.first_name }} {{ staff.last_name }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="small text-muted">Department</div>
+                <div class="fw-bold">{{ staff.department_name or '—' }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="small text-muted">Location</div>
+                <div class="fw-bold">{{ staff.location_name or '—' }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="small text-muted">Bank Account</div>
+                <div class="fw-bold">{{ staff.bank_account_number or 'Not on file' }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="small text-muted">IFSC Code</div>
+                <div class="fw-bold">{{ staff.ifsc_code or 'Not on file' }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="small text-muted">Actual Salary</div>
+                <div class="fw-bold">{{ '₹{:,.2f}'.format(staff.effective_salary|float) if staff.effective_salary else 'Not set' }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="small text-muted">Standard Hours/Day</div>
+                <div class="fw-bold">{{ staff.effective_standard_hours|hrs_min }}</div>
+                <div class="small text-muted">{{ 'From working timings' if staff.work_start_time and staff.work_end_time else 'Default (not configured)' }}</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Calculator -->
+<div class="card mb-3">
+    <div class="card-header">
+        <h6 class="card-title mb-0"><i class="ri-calculator-line icon me-2"></i>Pay Calculator — {{ cycle.name }}
+            <i class="ri-information-line payroll-info-icon" data-bs-toggle="tooltip" data-bs-placement="right"
+               title="Total Days counts every calendar day in this Pay Calendar's period, including Sundays. Payable Days = Total Days − Leave Days Taken. Per Day Pay = Salary ÷ Total Days. Pay = Payable Days × Per Day Pay, minus any Amount Taken."></i>
+        </h6>
+    </div>
+    <div class="card-body">
+        <div class="alert alert-light border small text-muted mb-3">
+            <i class="ri-calendar-2-line icon me-1"></i>
+            Period: <strong>{{ cycle.start_date.strftime('%b %d') }} – {{ cycle.end_date.strftime('%b %d, %Y') }}</strong> ({{ cycle.name }}) — automatically matches this Pay Calendar.
+        </div>
+        {% if auto_filled_count %}
+        <div class="alert alert-info border small mb-3">
+            <i class="ri-information-line icon me-1"></i>
+            {{ auto_filled_count }} leave day{{ 's' if auto_filled_count != 1 else '' }} pre-filled below from approved Leave requests / Attendance Absent marks for this period. Review before saving.
+        </div>
+        {% endif %}
+
+        <!-- Amount Taken sits above the summary, so it's seen/entered before
+             scanning the calculated results below it. -->
+        <div class="row g-3 mb-3">
+            <div class="col-12 col-md-6">
+                <label for="calc-deduction" class="form-label">Amount Taken</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="form-control" id="calc-deduction"
+                       value="{{ ('%g'|format(existing.deductions|float)) if existing and existing.deductions else '0' }}">
+            </div>
+        </div>
+
+        <!-- Two columns: calendar on the left, full summary (including Leave
+             Days Taken and the final Pay) on the right. -->
+        <div class="row g-3 mb-3">
+            <div class="col-12 col-md-6">
+                <label class="form-label">Leave Days Taken
+                    <i class="ri-information-line payroll-info-icon" data-bs-toggle="tooltip" data-bs-placement="right"
+                       title="Pre-filled from two sources: dates covered by an APPROVED leave request, and dates marked On Leave on the Attendance page (including auto-marks). Any date you've already saved here for this cycle is always kept as-is — a later auto-fill never silently overwrites a manual edit, including a half-day flag."></i>
+                </label>
+                <div class="leave-calendar-card">
+                    <div class="leave-calendar-nav">
+                        <div class="small text-muted" id="leave-calendar-title">—</div>
+                    </div>
+                    <div class="leave-calendar-weekdays">
+                        <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+                    </div>
+                    <div id="leave-calendar-grid" class="leave-calendar-grid"></div>
+                </div>
+                <div id="leave-dates-chips" class="d-flex flex-wrap gap-2 mt-2"></div>
+                <div class="form-text" id="leave-days-summary"></div>
+            </div>
+            <div class="col-12 col-md-6">
+                <label class="form-label">Summary</label>
+                <div class="calc-summary-list">
+                    <div class="calc-summary-row">
+                        <span class="calc-summary-label">Total Days</span>
+                        <span class="calc-summary-value" id="calc-total-days">—</span>
+                    </div>
+                    <div class="calc-summary-row">
+                        <span class="calc-summary-label">Leave Days Taken</span>
+                        <span class="calc-summary-value" id="calc-leave-days">—</span>
+                    </div>
+                    <div class="calc-summary-row">
+                        <span class="calc-summary-label">Payable Days</span>
+                        <span class="calc-summary-value" id="calc-payable-days">—</span>
+                    </div>
+                    <div class="calc-summary-row">
+                        <span class="calc-summary-label">Per Day Pay</span>
+                        <span class="calc-summary-value" id="calc-per-day-rate">—</span>
+                    </div>
+                    <div class="calc-summary-row">
+                        <span class="calc-summary-label">Amount Taken</span>
+                        <span class="calc-summary-value" id="calc-summary-deduction">—</span>
+                    </div>
+                    <div class="calc-summary-row calc-summary-final">
+                        <span class="calc-summary-label">Pay <span title="Actual Salary − Amount Taken — the final amount paid out">ⓘ</span></span>
+                        <span class="calc-summary-value" id="calc-net-pay">—</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-12">
+                <div id="calc-save-feedback" class="mb-2"></div>
+                <button type="button" class="btn btn-primary w-100" id="calc-save-btn"
+                        data-cycle-id="{{ cycle.id }}" data-staff-id="{{ staff.id }}"
+                        data-salary="{{ staff.effective_salary or 0 }}"
+                        data-from="{{ cycle.start_date.isoformat() }}"
+                        data-to="{{ cycle.end_date.isoformat() }}">
+                    <i class="ri-save-line icon me-2"></i>
+                    {{ 'Update & Save to Payroll' if existing else 'Save to Payroll' }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Payment History -->
+<div class="card mb-0">
+    <div class="card-header">
+        <h6 class="card-title mb-0"><i class="ri-history-line icon me-2"></i>Payment History</h6>
+    </div>
+    <div class="card-body">
+        {% if history %}
+        <div class="table-responsive" style="max-height: 13.75rem; overflow-y: auto;">
+            <table class="table table-sm table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th>Period</th>
+                        <th class="text-end">Total Days</th>
+                        <th class="text-end">Leaves</th>
+                        <th class="text-end">Payable Days</th>
+                        <th class="text-end">Actual Salary</th>
+                        <th class="text-end">Pay</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for h in history %}
+                    <tr>
+                        <td>{{ h.start_date.strftime('%b %d') }} – {{ h.end_date.strftime('%b %d, %Y') }}</td>
+                        <td class="text-end">{{ h.total_days }}</td>
+                        <td class="text-end">
+                            {{ '%.1f'|format(h.leave_days) if h.leave_days is not none else '0.0' }}
+                            {% if h.leave_dates %}<div class="small text-muted">{{ h.leave_dates|leave_dates_display }}</div>{% endif %}
+                        </td>
+                        <td class="text-end">{{ '%.1f'|format(h.payable_days) if h.payable_days is not none else '—' }}</td>
+                        <td class="text-end">₹{{ '{:,.2f}'.format(h.gross_pay|float) }}</td>
+                        <td class="text-end fw-bold text-success">₹{{ '{:,.2f}'.format(h.net_pay|float) }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-muted text-center mb-0 py-3">No payment history yet — this is their first cycle.</p>
+        {% endif %}
+    </div>
+</div>
+
+<script>
+(function () {
+    var deductionInput = document.getElementById('calc-deduction');
+    var saveBtn = document.getElementById('calc-save-btn');
+    var salary = parseFloat(saveBtn.dataset.salary) || 0;
+    var fromStr = saveBtn.dataset.from;
+    var toStr = saveBtn.dataset.to;
+
+    // {date: 'YYYY-MM-DD', half: bool}[] — seeded from this employee's
+    // existing saved leave dates for this cycle (if any), merged with dates
+    // covered by an approved leave request or an Attendance Absent mark
+    // (see _effective_leave_dates() in routes/payroll.py). Still fully
+    // editable/removable here before saving — this only pre-fills.
+    var leaveDates = {{ effective_leave_dates|tojson }};
+
+    function inr(v) { return '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+    function daysBetweenInclusive(fromStr, toStr) {
+        if (!fromStr || !toStr) return 0;
+        var from = new Date(fromStr + 'T00:00:00');
+        var to = new Date(toStr + 'T00:00:00');
+        var diff = Math.round((to - from) / 86400000) + 1;
+        return diff > 0 ? diff : 0;
+    }
+
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+    function toISO(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function formatShort(iso) {
+        var d = new Date(iso + 'T00:00:00');
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    }
+
+    function leaveDaysTotal() {
+        return leaveDates.reduce(function (sum, d) { return sum + (d.half ? 0.5 : 1); }, 0);
+    }
+
+    // Renders the Pay Calendar's fixed period as a calendar grid — the
+    // period itself is no longer editable, only which days within it are
+    // leave days.
+    function renderCalendar() {
+        var grid = document.getElementById('leave-calendar-grid');
+        var title = document.getElementById('leave-calendar-title');
+        grid.innerHTML = '';
+
+        var from = new Date(fromStr + 'T00:00:00');
+        var to = new Date(toStr + 'T00:00:00');
+        title.textContent = formatShort(fromStr) + ' – ' + formatShort(toStr);
+
+        var leadingBlanks = from.getDay();
+        for (var b = 0; b < leadingBlanks; b++) {
+            var blank = document.createElement('div');
+            blank.className = 'leave-day leave-day-disabled';
+            grid.appendChild(blank);
+        }
+
+        for (var d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
+            (function (dateObj) {
+                var iso = toISO(dateObj);
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'leave-day';
+
+                var numSpan = document.createElement('span');
+                numSpan.textContent = dateObj.getDate();
+                btn.appendChild(numSpan);
+
+                var existing = leaveDates.find(function (x) { return x.date === iso; });
+                if (existing) {
+                    btn.classList.add('leave-day-selected');
+                    if (existing.half) btn.classList.add('leave-day-half');
+
+                    // Half-day toggle lives on the cell itself: a small tick
+                    // in the corner, only present on a selected date. Its own
+                    // click handler stops propagation so it never also
+                    // triggers the cell's select/deselect handler below.
+                    var tick = document.createElement('span');
+                    tick.className = 'leave-day-half-tick';
+                    tick.textContent = existing.half ? '½' : '✓';
+                    tick.title = existing.half ? 'Half day — click to mark full day' : 'Full day — click to mark half day';
+                    tick.addEventListener('click', function (e) {
+                        e.stopPropagation();
+                        existing.half = !existing.half;
+                        renderCalendar();
+                        renderChips();
+                        recompute();
+                    });
+                    btn.appendChild(tick);
+                }
+
+                btn.addEventListener('click', function () {
+                    var idx = leaveDates.findIndex(function (x) { return x.date === iso; });
+                    if (idx === -1) {
+                        leaveDates.push({ date: iso, half: false });
+                    } else {
+                        leaveDates.splice(idx, 1);
+                    }
+                    renderCalendar();
+                    renderChips();
+                    recompute();
+                });
+                grid.appendChild(btn);
+            })(new Date(d));
+        }
+    }
+
+    // Below the calendar: one read-only chip per selected date, showing its
+    // full/half status (set via the calendar's own tick) — click the × to
+    // remove (equivalent to clicking the date again on the calendar).
+    function renderChips() {
+        var wrap = document.getElementById('leave-dates-chips');
+        wrap.innerHTML = '';
+        leaveDates.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (d) {
+            var chip = document.createElement('span');
+            chip.className = 'leave-chip' + (d.half ? ' leave-chip-half' : '');
+            chip.innerHTML = formatShort(d.date) + (d.half ? ' (Half)' : '') + ' <span class="remove">&times;</span>';
+            chip.querySelector('.remove').addEventListener('click', function () {
+                leaveDates = leaveDates.filter(function (x) { return x.date !== d.date; });
+                renderCalendar();
+                renderChips();
+                recompute();
+            });
+            wrap.appendChild(chip);
+        });
+        document.getElementById('leave-days-summary').textContent =
+            leaveDates.length ? (leaveDaysTotal() + ' leave day(s) selected.') : 'No leave days selected.';
+    }
+
+    function recompute() {
+        var totalDays = daysBetweenInclusive(fromStr, toStr);
+        var leaveDays = leaveDaysTotal();
+        var deduction = parseFloat(deductionInput.value);
+        if (isNaN(deduction) || deduction < 0) deduction = 0;
+
+        var payableDays = Math.max(0, totalDays - leaveDays);
+        var perDayRate = (salary && totalDays) ? (salary / totalDays) : 0;
+        var grossPay = payableDays * perDayRate;
+        var netPay = grossPay - deduction;
+
+        document.getElementById('calc-total-days').textContent = totalDays;
+        document.getElementById('calc-leave-days').textContent = leaveDays.toFixed(1);
+        document.getElementById('calc-payable-days').textContent = payableDays.toFixed(1);
+        document.getElementById('calc-per-day-rate').textContent = inr(perDayRate);
+        document.getElementById('calc-summary-deduction').textContent = inr(deduction);
+        document.getElementById('calc-net-pay').textContent = inr(netPay);
+    }
+
+    // Root cause of the earlier "typing doesn't build up" bug: this was a
+    // native <input type="number">, and browsers can silently reject or
+    // coerce partial/invalid intermediate values on that input type (e.g.
+    // while the field is briefly empty or ends in "."), which reads as
+    // digits not registering. Switched to a plain text input (inputmode
+    //="decimal" still brings up a numeric keypad on mobile) with the same
+    // "only touch .value if it actually contains something invalid" rule:
+    // valid digit sequences the user types are never rewritten mid-typing.
+    deductionInput.addEventListener('input', function () {
+        var v = deductionInput.value;
+        var cleaned = v.replace(/[^0-9.]/g, '');
+        var firstDot = cleaned.indexOf('.');
+        if (firstDot !== -1) {
+            cleaned = cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, '');
+        }
+        if (cleaned !== v) deductionInput.value = cleaned;
+        recompute();
+    });
+
+    // Deduction only ever gets reformatted on blur (never while the field
+    // has focus) — writing a formatted string back into the input on every
+    // keystroke is what was fighting the user's typing.
+    deductionInput.addEventListener('blur', function () {
+        var v = parseFloat(deductionInput.value);
+        if (isNaN(v) || v < 0) v = 0;
+        deductionInput.value = v.toFixed(2);
+        recompute();
+    });
+
+    renderCalendar();
+    renderChips();
+    recompute();
+
+    saveBtn.addEventListener('click', function () {
+        var btn = this;
+        var cycleId = btn.dataset.cycleId, staffId = btn.dataset.staffId;
+        var feedback = document.getElementById('calc-save-feedback');
+        btn.disabled = true;
+        var originalText = btn.innerHTML;
+        btn.innerHTML = '<i class="ri-loader-4-line icon me-2"></i>Saving...';
+
+        fetch(`/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+                from_date: fromStr,
+                to_date: toStr,
+                leave_dates: JSON.stringify(leaveDates),
+                deduction_amount: deductionInput.value
+            })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            btn.disabled = false;
+            btn.innerHTML = originalText;
+            if (data.success) {
+                feedback.innerHTML = '<div class="alert alert-success py-2 mb-2">Saved.</div>';
+                // Live-refresh the cycle page behind the modal (no full-page
+                // reload) so this employee moves out of Pending and the
+                // banner/stat cards update immediately, then close the modal
+                // shortly after so the success message is still visible.
+                if (window.refreshCycleContent) window.refreshCycleContent();
+                setTimeout(function () {
+                    var modalEl = document.getElementById('calculatorModal');
+                    var modal = bootstrap.Modal.getInstance(modalEl);
+                    if (modal) modal.hide();
+                }, 900);
+            } else {
+                feedback.innerHTML = '<div class="alert alert-danger py-2 mb-2">' + (data.message || 'Error saving calculation.') + '</div>';
+            }
+        })
+        .catch(function (err) {
+            btn.disabled = false;
+            btn.innerHTML = originalText;
+            feedback.innerHTML = '<div class="alert alert-danger py-2 mb-2">Network error saving calculation.</div>';
+            console.error('Error:', err);
+        });
+    });
+
+    // Info-icon tooltips (Pay Calculator formula, Leave Days sync) — this
+    // whole partial is re-loaded and re-executed fresh every time the modal
+    // opens (see setInnerHtmlAndRunScripts in view.html), so re-initializing
+    // here each time is correct, not a leak.
+    [].slice.call(document.querySelectorAll('.payroll-info-icon[data-bs-toggle="tooltip"]')).forEach(function (el) {
+        new bootstrap.Tooltip(el);
+    });
+})();
+</script>

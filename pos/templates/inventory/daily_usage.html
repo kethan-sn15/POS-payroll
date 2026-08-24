@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+
+{% block title %}Daily Inventory Usage - Sip & Snack Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <h1 class="h2">Daily Inventory Usage</h1>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <form method="GET" class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label for="date" class="form-label">Date</label>
+                <input type="date" class="form-control" id="date" name="date" value="{{ selected_date }}">
+            </div>
+            <div class="col-md-4">
+                <label for="location_id" class="form-label">Location</label>
+                <select class="form-select" id="location_id" name="location_id">
+                    <option value="">All Locations</option>
+                    {% for loc in locations %}
+                    <option value="{{ loc.id }}" {% if selected_location and selected_location == loc.id %}selected{% endif %}>{{ loc.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button type="submit" class="btn btn-outline-secondary w-100">
+                    <i class="ri-search-line icon me-1"></i>Filter
+                </button>
+            </div>
+            <div class="col-md-3 text-md-end">
+                <a href="{{ url_for('inventory.record_daily_usage', date=selected_date, location_id=selected_location or (locations[0].id if locations else None)) }}" class="btn btn-primary">
+                    <i class="ri-edit-line icon me-1"></i>Record Usage
+                </a>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h5 class="card-title mb-0"><i class="ri-list-unordered icon me-2"></i>Usage Records</h5>
+    </div>
+    <div class="card-body">
+        {% if usage_records %}
+        <div class="table-responsive">
+            <table class="table table-hover">
+                <thead>
+                    <tr>
+                        <th>Location</th>
+                        <th>Item</th>
+                        <th>Unit</th>
+                        <th>Opening</th>
+                        <th>Closing</th>
+                        <th>Used</th>
+                        <th>Wastage</th>
+                        <th>Recorded By</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in usage_records %}
+                    <tr>
+                        <td>{{ r.location_name }}</td>
+                        <td>{{ r.item_name }}
+                            {% if r.edited_at %}<span class="badge bg-light text-muted border ms-1" title="Edited by {{ r.editor_first_name }} {{ r.editor_last_name }} · {{ r.edited_at | ist }}"><i class="ri-pencil-line"></i> Edited</span>{% endif %}
+                        </td>
+                        <td>{{ r.unit }}</td>
+                        <td>{{ r.opening_stock }}</td>
+                        <td>{{ r.closing_stock }}</td>
+                        <td>{{ r.used_quantity }}</td>
+                        <td>{{ r.wastage_quantity }}</td>
+                        <td>{% if r.first_name %}{{ r.first_name }} {{ r.last_name }}{% else %}-{% endif %}</td>
+                        <td class="text-end">
+                            {% if r.editable %}
+                            <a class="btn btn-sm btn-outline-primary" title="Edit" href="{{ url_for('inventory.edit_daily_usage', usage_id=r.id) }}"><i class="ri-edit-line"></i></a>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="text-center py-4">
+            <i class="ri-archive-stack-line icon text-muted" style="font-size: 3rem;"></i>
+            <h6 class="text-muted mt-2">No usage records for selected date</h6>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

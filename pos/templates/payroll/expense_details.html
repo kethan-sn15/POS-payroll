@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+
+{% block title %}Payroll Expense Details{% endblock %}
+
+{% block extra_head %}
+<style>
+.section-header-label { text-align: left; color: var(--sns-muted); font-weight: 700; }
+.filter-label { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); margin-bottom: .4rem; }
+.exp-summary-value { font-size: 1.6rem; font-weight: 700; color: var(--sns-ink); }
+/* Employees Paid — sized between the primary Total Pay figure (1.6rem) and
+   its own small uppercase-free label, so it stays clearly secondary while
+   still reading as a real number, not shrunk to caption size. */
+.exp-summary-value-secondary { font-size: 1.15rem; font-weight: 700; color: var(--sns-ink); }
+/* Total Pay card: two sections divided by a subtle vertical line, both
+   vertically centered as a group within the card's full height — Total
+   Pay stays left-aligned (its own natural reading position), Employees
+   Paid is centered both ways so it reads as a clean, self-contained stat
+   block rather than a value cornered off to one side. Percentages (not
+   Bootstrap's col-* grid) since this split lives INSIDE one card, not
+   across the page's own column grid. Stacks to a horizontal divider on
+   narrow screens instead of squeezing two columns into too little width. */
+.exp-total-pay-section {
+    flex: 0 0 60%; max-width: 60%; min-width: 0; padding: 1rem 1.25rem;
+    display: flex; align-items: center;
+}
+.exp-employees-section {
+    flex: 1 1 0; min-width: 0; padding: 1rem 1.25rem; border-left: .5px solid var(--sns-border);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+}
+@media (max-width: 576px) {
+    .exp-total-pay-section { flex: 1 1 100%; max-width: 100%; }
+    .exp-employees-section { flex: 1 1 100%; border-left: none; border-top: .5px solid var(--sns-border); }
+}
+/* Both sections already share equal padding (they're flex-row siblings
+   with the SAME 1rem/1.25rem padding, so they stretch to identical
+   heights automatically) — the card's earlier bloat was the browser's
+   default ~1.5 line-height on the label and value text ballooning the
+   2-line content itself, not extra padding/margin. Tightening line-height
+   here (scoped to just these two sections, not a blanket .text-muted
+   override that would affect the rest of the app) plus a small 2-4px
+   label-to-value gap is what actually shrinks the card to a compact,
+   content-driven height. */
+.exp-total-pay-section .text-muted, .exp-employees-section .text-muted { line-height: 1.2; white-space: nowrap; }
+.exp-total-pay-section .exp-summary-value,
+.exp-employees-section .exp-summary-value-secondary { line-height: 1.2; margin-top: .2rem; }
+.exp-table th, .exp-table td { vertical-align: middle; }
+.exp-loc-table th, .exp-loc-table td { vertical-align: middle; }
+/* Left-edge color accent — exact same technique as Orders' .stats-card
+   (see templates/base.html): overflow:hidden on the card itself clips the
+   ::before strip to the card's OWN rendered corner, so it's guaranteed
+   flush/seamless — a hand-set border-radius on the (only 3px-wide) strip
+   doesn't work, since a border-radius can never exceed half an element's
+   own dimension along that axis: the browser silently clamps a 16px
+   radius request down to ~1.5px on a 3px-wide box, leaving a squared-off
+   nub that doesn't match the card's real curve. */
+.payroll-accent-card { position: relative; overflow: hidden; }
+.payroll-accent-card::before {
+    content: ''; position: absolute; top: 0; left: 0; width: 3px; height: 100%;
+    background: currentColor; pointer-events: none;
+}
+.payroll-accent-net-pay { color: var(--sns-primary); }
+
+/* Page-level heading icon sized relative to the H1's own font-size (em)
+   instead of the global .icon utility's fixed 20px — same convention/rule
+   repeated across every Payroll page whose H1 is prefixed with a topic
+   icon (see index.html's identical rule for the full rationale). */
+h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align: middle; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pt-3 pb-2">
+    {% include 'payroll/_breadcrumb.html' %}
+
+    <div class="mb-3 border-bottom pb-2">
+        <h1 class="h2 mb-0"><i class="ri-line-chart-line icon heading-icon me-2"></i>Payroll Expense Details</h1>
+        <p class="text-muted small mb-0">{{ label }} — full breakdown behind the Payroll Expense figure.</p>
+    </div>
+
+    <!-- Period + Location filters -->
+    <div class="card mb-3">
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-12 col-md-6">
+                    <div class="filter-label">Period</div>
+                    <div class="d-flex flex-wrap gap-2">
+                        {% for p, plabel in [('this_month','This Month'), ('last_month','Last Month'), ('3m','3 Months'), ('6m','6 Months')] %}
+                        <a href="{{ url_for('payroll.expense_details', period=p, location=location_filter or None) }}"
+                           class="btn btn-sm {{ 'btn-primary' if period == p else 'btn-outline-secondary' }}">{{ plabel }}</a>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="col-12 col-md-6">
+                    <div class="filter-label">Location</div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a href="{{ url_for('payroll.expense_details', period=period) }}"
+                           class="btn btn-sm {{ 'btn-primary' if not location_filter else 'btn-outline-secondary' }}">All Locations</a>
+                        {% for loc in locations %}
+                        <a href="{{ url_for('payroll.expense_details', period=period, location=loc.id) }}"
+                           class="btn btn-sm {{ 'btn-primary' if location_filter == loc.id|string else 'btn-outline-secondary' }}">{{ loc.name }}</a>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {# Total Pay (= Net Pay — same term _cycle_content.html's own summary
+       card already uses for this figure) replaces what used to be two
+       separate, visually-identical Net Pay / Gross Pay cards whenever
+       deductions are zero. The underlying total_gross calculation itself
+       is untouched — Gross/Deductions just aren't SHOWN on this summary
+       card anymore (redundant here since they equal Net whenever
+       deductions are zero); the real breakdown still lives in the By
+       Employee table's own Gross/Deductions/Net columns below. Employees
+       Paid lives inside this SAME card as a distinct, divided section
+       (not a separate stacked card, and not cornered/floated) — see
+       .exp-total-pay-section/.exp-employees-section. Neither this card
+       nor By Location is height-locked to the other (no h-100 anywhere
+       here) — each sizes to its own content and they simply align at the
+       top of the row; col-lg-5/7 stacks to full-width on narrower screens
+       automatically, Total Pay first. #}
+    <div class="row g-3 mb-3">
+        <div class="col-12 col-lg-5">
+            <div class="card payroll-accent-card payroll-accent-net-pay"><div class="card-body p-0 d-flex flex-wrap">
+                <div class="exp-total-pay-section">
+                    <div>
+                        <div class="text-muted small">Total Pay</div>
+                        <div class="exp-summary-value">₹{{ '{:,.0f}'.format(total_net) }}</div>
+                    </div>
+                </div>
+                <div class="exp-employees-section">
+                    <div class="text-muted small">Employees Paid</div>
+                    <div class="exp-summary-value-secondary">{{ employees|length }}</div>
+                </div>
+            </div></div>
+        </div>
+        <div class="col-12 col-lg-7">
+            <div class="card">
+                <div class="card-header"><h5 class="card-title mb-0 section-header-label"><i class="ri-map-pin-line icon me-2"></i>By Location</h5></div>
+                <div class="card-body p-0">
+                    {% if location_rows %}
+                    <div class="table-responsive">
+                        <table class="table table-striped mb-0 exp-loc-table">
+                            <thead>
+                                <tr><th>Location</th><th class="text-end">Employees</th><th class="text-end">Gross Pay</th><th class="text-end">Net Pay</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for l in location_rows %}
+                                <tr>
+                                    <td>{{ l.location_name }}</td>
+                                    <td class="text-end">{{ l.employee_count }}</td>
+                                    <td class="text-end">₹{{ '{:,.0f}'.format(l.total_gross) }}</td>
+                                    <td class="text-end fw-bold text-success">₹{{ '{:,.0f}'.format(l.total_net) }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="text-center text-muted py-4">No pay data for this period.</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header"><h5 class="card-title mb-0 section-header-label"><i class="ri-group-line icon me-2"></i>By Employee</h5></div>
+        <div class="card-body p-0">
+            {% if employees %}
+            <div class="table-responsive">
+                <table class="table table-striped table-hover mb-0 exp-table">
+                    <thead>
+                        <tr>
+                            <th>Employee ID</th><th>Name</th><th>Department</th><th>Location</th><th>Pay Calendar</th>
+                            <th class="text-end">Gross Pay</th><th class="text-end">Deductions</th><th class="text-end">Net Pay</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for e in employees %}
+                        <tr>
+                            <td>{{ e.employee_id }}</td>
+                            <td><strong>{{ e.first_name }} {{ e.last_name }}</strong></td>
+                            <td>{{ e.department_name or '—' }}</td>
+                            <td>{{ e.location_name or '—' }}</td>
+                            <td>{{ e.cycle_name }}</td>
+                            <td class="text-end">₹{{ '{:,.0f}'.format(e.gross_pay|float) }}</td>
+                            <td class="text-end">₹{{ '{:,.0f}'.format(e.deductions|float) if e.deductions else '0' }}</td>
+                            <td class="text-end fw-bold text-success">₹{{ '{:,.0f}'.format(e.net_pay|float) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center text-muted py-4">No pay data for this period.</div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,847 @@
+{% extends "base.html" %}
+
+{% block title %}Payroll{% endblock %}
+
+{% block extra_head %}
+<style>
+.kpi-card { cursor: default; }
+
+/* Left-edge color accent, using the EXACT same technique as Orders' own
+   .stats-card (base.html: overflow:hidden on the card clips the ::before
+   strip to the card's own rendered corner, so it's guaranteed flush/
+   seamless — a hand-set border-radius on a 3px-wide strip doesn't work,
+   since a border-radius can never exceed half an element's own dimension
+   along that axis: the browser silently clamps a 16px radius request down
+   to ~1.5px on a 3px box, leaving a squared-off nub that doesn't match the
+   card's real curve — that was the previous approach here, and it's what
+   caused the visible corner mismatch this now fixes).
+   Two of these cards (Pay Calendar, Location) have a dropdown popup that
+   must render OUTSIDE the card's own box — impossible once the card has
+   overflow:hidden — so for those the popup is a SIBLING of the card
+   inside a `.payroll-accent-wrap` wrapper instead of a child of it; the
+   wrapper (not the card) carries position:relative so the popup still
+   anchors to exactly the same box the card occupies. */
+.payroll-accent-card { position: relative; overflow: hidden; }
+.payroll-accent-card::before {
+    content: ''; position: absolute; top: 0; left: 0; width: 3px; height: 100%;
+    background: currentColor; pointer-events: none;
+}
+.payroll-accent-wrap { position: relative; }
+.payroll-accent-employees { color: #00838f; }
+.payroll-accent-clockinout { color: var(--sns-primary); }
+.payroll-accent-paycalendar { color: #0d47a1; }
+.payroll-accent-create { color: #495057; }
+.payroll-accent-location { color: #5f259f; }
+/* Same accent technique, applied to the Selected Pay Calendar's summary
+   cards (_cycle_content.html, shared with the standalone Cycle Detail
+   page — see that page's own <style> block for the identical rules). */
+.payroll-accent-total-employees { color: #00838f; }
+.payroll-accent-completed { color: var(--sns-primary); }
+.payroll-accent-total-pay { color: #0d47a1; }
+
+/* Uniform top-row cards (Employees, Log In/Out, Pay Calendar, Create Pay
+   Calendar, Location) — all share the exact same header label size/weight/
+   color and card-body padding, so every header sits on the same line at
+   the same size when the cards are viewed side by side. The value/subtext
+   below is deliberately larger/bolder than the header in every card —
+   Employees uses a bigger 2rem figure as the primary visual anchor;
+   text-value cards (Log In/Out, Pay Calendar, Create, Location) use a
+   smaller 1.05rem so longer text (a location name, a Pay Calendar's
+   month/year) doesn't wrap or overflow — still clearly bigger/bolder than
+   the .kpi-label header. */
+.kpi-card-uniform .card-body { padding: .4rem .7rem; }
+.kpi-card-uniform .kpi-label { font-size: .68rem; font-weight: 700; }
+.kpi-card-uniform .kpi-value { font-size: 2rem; font-weight: 800; color: var(--sns-ink); line-height: 1.15; margin-top: .05rem; }
+.kpi-card-uniform .kpi-value-text {
+    font-size: 1.05rem; font-weight: 800; color: var(--sns-ink); line-height: 1.3; margin-top: .05rem;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+/* Each card's topic icon (clock/calendar/pin) sits beside its BOLD value
+   text (1.05rem/~17px, kpi-value-text above), not the small muted label
+   above it. EXPLICIT px, not a relative em/rem multiplier — two earlier
+   relative passes (1.35em, then .68em) both drifted off target once
+   rendered, so this is pinned to a fixed 15px: clearly smaller than the
+   ~17px bold text beside it, matching a typical small supporting-glyph
+   icon in a dashboard UI. `color: var(--sns-muted)` keeps it a secondary,
+   receding tone rather than full-weight ink competing with the bold text.
+   `me-2` (8px) gives it real breathing room, never sitting flush against
+   the text. vertical-align:middle centers it against the text's x-height.
+   The higher-specificity selector (.kpi-value-text .icon) is what lets
+   this win over the base .icon rule regardless of load order. */
+.kpi-value-text .icon.kpi-value-icon { font-size: 15px; color: var(--sns-muted); vertical-align: middle; }
+
+/* Page-level heading icon (the "Payroll" H1, ~32px/.h2) — same fixed-px,
+   muted-color approach: 23px is clearly smaller than the ~32px heading
+   text, not the near-equal size two earlier relative (em-based) passes
+   produced. This same class/rule is repeated in every other Payroll
+   template that prefixes its H1 with a topic icon (history.html,
+   attendance.html, timesheet.html, expense_details.html), matching this
+   module's existing convention of each page owning its own small local
+   style block. */
+h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align: middle; }
+
+/* Every top-row card centers its content horizontally, consistently. */
+.kpi-card-center .card-body { text-align: center; }
+
+/* Payroll Expense header card — amount + This Mo/Last Mo/3M/6M filters,
+   the whole card is clickable to open the full details view EXCEPT the
+   filter button group itself (clicking a filter updates the amount live
+   in place, it doesn't navigate). */
+.expense-header-card {
+    display: flex; align-items: center; gap: .85rem; border: 1px solid var(--sns-border); border-radius: 10px;
+    padding: .35rem .75rem; background: var(--sns-surface); cursor: pointer; transition: box-shadow .15s ease;
+}
+.expense-header-card:hover { box-shadow: 0 6px 18px rgba(16,24,40,.12); }
+.expense-header-amount { font-weight: 700; color: var(--sns-ink); font-size: .95rem; transition: opacity .12s ease; }
+.expense-header-amount-loading { opacity: .45; }
+.expense-header-group { flex-shrink: 0; }
+.expense-header-group .btn { padding: .18rem .45rem; font-size: .68rem; line-height: 1.3; }
+.expense-header-group .btn.active { background: var(--sns-primary); color: #fff; border-color: var(--sns-primary); }
+
+.status-badge-pending { background: #fde8e8; color: #b42318; font-weight: 700; }
+.status-badge-saved { background: var(--sns-primary-soft); color: var(--sns-primary-dark); font-weight: 700; }
+.status-chip-active { background: var(--sns-primary-soft); color: var(--sns-primary-dark); font-weight: 700; }
+.status-chip-inactive { background: #eceae4; color: var(--sns-muted); font-weight: 700; }
+
+.emp-table th, .emp-table td { vertical-align: middle; }
+/* Visually dulled to read as "inactive" at a glance — desaturated + lower
+   contrast, matching how a disabled control typically looks elsewhere in
+   the app (e.g. .cal-picker-month-btn:disabled's opacity) — but this is
+   opacity/filter ONLY, never pointer-events or a disabled attribute, so
+   View/Edit and every other action inside the row stays fully clickable. */
+.emp-row-inactive { opacity: .6; filter: grayscale(35%); }
+.emp-row-inactive:hover { opacity: .8; filter: grayscale(15%); }
+/* _cycle_content.html is a shared partial included by both this page and
+   payroll_cycles/view.html — this rule was missing here, so a Pending row
+   rendered with no tint at all on the Payroll home page while showing the
+   correct tint on the standalone Pay Calendar Detail page. Matches
+   view.html's value exactly so the same partial looks identical either way. */
+.emp-row-pending { background: #fdf2f1; }
+.emp-table .action-btns { justify-content: center; flex-wrap: nowrap; }
+
+/* Cycle status banner (shared _cycle_content.html partial) — a single
+   compact row: icon badge + month/status pill/summary. flex-wrap keeps it
+   from squeezing or overflowing on narrow widths. */
+.cycle-banner {
+    display: flex; align-items: center; gap: .9rem; flex-wrap: wrap;
+    border: 1px solid var(--sns-border); border-radius: 14px; background: var(--sns-surface);
+    padding: .85rem 1.25rem; margin-bottom: 1rem;
+}
+.cycle-banner-icon {
+    /* rem, not px — keeps this badge locked to the same scale as the rest
+       of the design system at every zoom level, instead of drifting
+       independently as a raw pixel size. */
+    width: 2.5rem; height: 2.5rem; border-radius: 50%; flex-shrink: 0; font-size: 1.25rem;
+    display: flex; align-items: center; justify-content: center;
+}
+.cycle-banner.pending .cycle-banner-icon { background: #fde8e8; color: #b42318; }
+.cycle-banner.saved .cycle-banner-icon { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
+.cycle-banner-main { flex: 1 1 15rem; min-width: 0; }
+.cycle-banner-heading { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.cycle-banner-month { font-weight: 700; font-size: 1.05rem; color: var(--sns-ink); }
+.cycle-banner-pill { display: inline-block; padding: .15rem .65rem; border-radius: 999px; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.cycle-banner-pill.pending { background: #fde8e8; color: #b42318; }
+.cycle-banner-pill.saved { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
+.cycle-banner-sub { font-size: .8rem; color: var(--sns-muted); margin-top: .1rem; }
+/* Pay period date range — visually secondary to .cycle-banner-month (same
+   .8rem/muted treatment as .cycle-banner-sub, the app's existing subtitle
+   style), inline on the heading row via the same flex container so it never
+   adds height to the card. Natural DOM order (month, date range, pill) is
+   what renders left-to-right at normal widths — no order override needed
+   there. Only at a narrow breakpoint do month/pill get pinned together via
+   `order` while the date range (flex-basis: 100%) is forced onto its own
+   line, so a long range wraps WITHOUT ever pushing the pill or dragging it
+   down too. */
+.cycle-banner-daterange { font-size: .8rem; color: var(--sns-muted); font-weight: 400; }
+.cycle-banner-sep { color: var(--sns-muted); }
+@media (max-width: 480px) {
+    .cycle-banner-month { order: 0; }
+    .cycle-banner-pill { order: 1; }
+    .cycle-banner-daterange { order: 2; flex-basis: 100%; }
+}
+
+.selector-card { cursor: pointer; transition: box-shadow .15s ease; position: relative; }
+.selector-card:hover { box-shadow: 0 6px 18px rgba(16,24,40,.12); }
+/* Positioned absolute (not static/flow) so an open popup never adds height
+   to its own card — otherwise, since these cards sit in a Bootstrap flex
+   row with equal-height columns, one card's popup opening stretches every
+   OTHER card in the row to match, leaving empty white space beneath their
+   (unchanged) content. Absolute positioning takes the popup out of the
+   height calculation entirely; it simply overlays below the card instead. */
+.selector-popup {
+    display: none; position: absolute; top: 100%; left: 0; z-index: 40;
+    border: 1px solid var(--sns-border); border-radius: 12px; margin-top: .5rem;
+    background: var(--sns-surface); max-height: 380px; overflow-y: auto;
+    box-shadow: 0 12px 28px rgba(16,24,40,.16);
+    /* Independent of whatever text-align its trigger card uses — the
+       drill-down list inside always reads left-to-right normally. */
+    text-align: left;
+    /* A fixed width (not left:0 + right:0 stretched to match the trigger's
+       own width) is what makes this render as a proper floating card —
+       these trigger cards sit in a narrow 5-up row, and stretching the
+       popup to match one card's width was what made it look compressed/
+       squeezed instead of a normal floating popup. Capped against the
+       viewport so it never overflows off-screen on a narrow window. */
+    width: 320px; max-width: min(320px, calc(100vw - 2rem));
+}
+.selector-popup.open { display: block; }
+/* Right-most cards in the row would otherwise overflow off the right edge
+   of the viewport when the popup is wider than the card. */
+.selector-popup-align-right { left: auto; right: 0; }
+.selector-popup-header { padding: .75rem .9rem; border-bottom: 1px solid var(--sns-border); }
+.selector-popup-item { display: block; padding: .6rem 1rem; border-bottom: 1px solid var(--sns-border); color: var(--sns-ink); text-decoration: none; }
+.selector-popup-item:last-child { border-bottom: none; }
+.selector-popup-item:hover { background: var(--sns-primary-soft); }
+.selector-popup-item.active { background: var(--sns-primary-soft); font-weight: 700; }
+/* Zebra striping for the Employees popup list, matching the exact shade
+   Bootstrap's own .table-striped already uses elsewhere in this module
+   (--bs-table-striped-bg's default: rgba(0,0,0,.05)) — applied via a JS-
+   toggled class (kpi-drill-item.zebra-even below), not a plain :nth-child
+   rule, because filtered-out rows stay in the DOM as display:none rather
+   than being removed, so :nth-child would count hidden rows too and the
+   visible list wouldn't reliably start on the "odd/white" row after
+   switching filters. */
+.kpi-drill-item.zebra-even { background: rgba(0, 0, 0, .05); }
+.selector-popup-year-header { padding: .4rem 1rem; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); background: var(--sns-bg, #f4f2ec); position: sticky; top: 0; }
+
+/* Uniform card-row spacing, applied consistently across every card group
+   on this page. Section headers (card-header titles) are left-aligned and
+   muted — see .section-header-label below, applied via a class on each
+   card-title rather than a blanket selector so non-section headers
+   elsewhere aren't affected. */
+.payroll-card-row { margin-bottom: 1rem; }
+.payroll-card-row:last-of-type { margin-bottom: 0; }
+
+/* var(--sns-border) (#e9e7e1) is barely distinguishable from a white card —
+   fine for a full card's own outline, but too faint for a small control
+   that needs to visibly stand apart from that same white surface. Reusing
+   the app's existing btn-outline-secondary border color (#d7d4cd) instead,
+   plus a subtle shadow, actually lifts it off the card.
+   Now only used inside the Employees modal (the All/Active/Inactive
+   filter) — sized comfortably for that modal's width rather than the tiny
+   pill it needed to be when squeezed into a narrow top-row card. */
+.kpi-switch {
+    display: inline-flex; flex-shrink: 0; border: 1px solid #d7d4cd; border-radius: 999px; overflow: hidden;
+    box-shadow: 0 1px 4px rgba(16,24,40,.14);
+}
+.kpi-switch button { border: none; background: var(--sns-surface); color: var(--sns-muted); font-size: .85rem; font-weight: 700; padding: .5rem 1.15rem; cursor: pointer; }
+.kpi-switch button.active { background: var(--sns-primary); color: #fff; }
+
+/* Create Pay Calendar modal: calendar-style year + month picker, replacing
+   the old two disconnected Month/Year <select> dropdowns. */
+.cal-picker-year-nav { display: flex; align-items: center; justify-content: center; gap: 1rem; margin-bottom: 1rem; }
+.cal-picker-year-label { font-size: 1.2rem; font-weight: 700; color: var(--sns-ink); min-width: 5rem; text-align: center; }
+.cal-picker-month-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; }
+.cal-picker-month-btn {
+    border: 1px solid var(--sns-border); border-radius: 10px; background: var(--sns-surface);
+    color: var(--sns-ink); font-weight: 600; padding: .65rem .5rem; cursor: pointer; transition: all .12s ease;
+}
+.cal-picker-month-btn:hover:not(:disabled) { border-color: var(--sns-primary); background: var(--sns-primary-soft); }
+.cal-picker-month-btn:disabled { color: var(--sns-muted); background: #eceae4; cursor: not-allowed; opacity: .65; }
+
+/* Centered success popup (Create Pay Calendar) — a brief, page-centered
+   confirmation overlay, distinct from the corner-anchored showToast(). */
+.success-popup-overlay {
+    position: fixed; inset: 0; z-index: 5000; background: rgba(16, 24, 40, .4);
+    display: flex; align-items: center; justify-content: center;
+}
+.success-popup-card {
+    background: var(--sns-primary); color: #fff; border-radius: 16px;
+    padding: 2rem 2.75rem; text-align: center; box-shadow: 0 20px 50px rgba(16,24,40,.35);
+    animation: successPopupIn .18s ease-out;
+    /* Flex column + gap (real space between boxes) instead of relying on
+       margin/line-height under the icon glyph — icon fonts' internal glyph
+       metrics don't always match their nominal line-height, which is what
+       let the checkmark visually crowd/overlap the title below it. Gap is
+       unaffected by that, and holds correctly at any zoom level since both
+       box sizes and the gap itself scale together (rem-based). */
+    display: flex; flex-direction: column; align-items: center; gap: .85rem;
+}
+.success-popup-icon {
+    font-size: 2.75rem; line-height: 1; display: flex; align-items: center; justify-content: center;
+    width: 3.25rem; height: 3.25rem; margin: 0; flex-shrink: 0;
+}
+.success-popup-title { font-size: 1.25rem; font-weight: 800; line-height: 1.3; }
+@keyframes successPopupIn { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: scale(1); } }
+
+.section-header-label { text-align: left; color: var(--sns-muted); font-weight: 700; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <div>
+        <h1 class="h2 mb-0"><i class="ri-wallet-3-line icon heading-icon me-2"></i>Payroll</h1>
+        <p class="text-muted small mb-0">Employees, Pay Calendars, and pay calculation — day-based salary, no hourly tracking.</p>
+    </div>
+    <div class="d-flex gap-2 align-items-center">
+        {# Payroll Expense stays in this exact spot (top, next to History) —
+           entire card is clickable to open the full details view, EXCEPT
+           the period-filter buttons, which update the amount live in place. #}
+        <div class="expense-header-card" id="expenseHeaderCard" title="View Payroll Expense details">
+            <div>
+                <div class="text-muted small">Payroll Expense</div>
+                <div class="expense-header-amount" id="expenseAmount">₹{{ '{:,.0f}'.format(stats.payroll_expense_amount) }}</div>
+            </div>
+            <div class="btn-group expense-header-group" role="group" aria-label="Payroll expense period">
+                <button type="button" class="btn btn-outline-secondary {{ 'active' if stats.payroll_expense_period == 'this_month' else '' }}" data-period="this_month" title="This Month">This Mo</button>
+                <button type="button" class="btn btn-outline-secondary {{ 'active' if stats.payroll_expense_period == 'last_month' else '' }}" data-period="last_month" title="Last Month">Last Mo</button>
+                <button type="button" class="btn btn-outline-secondary {{ 'active' if stats.payroll_expense_period == '3m' else '' }}" data-period="3m" title="3 Months">3M</button>
+                <button type="button" class="btn btn-outline-secondary {{ 'active' if stats.payroll_expense_period == '6m' else '' }}" data-period="6m" title="6 Months">6M</button>
+            </div>
+        </div>
+        {# Carries the main page's CURRENT selection forward (using the same
+           'none' sentinel pattern used elsewhere on this page) so the History
+           page's own breadcrumb "Payroll" segment can restore exactly this
+           state. #}
+        <a href="{{ url_for('payroll.pay_calendars_history', pay_calendar=(pay_calendar_id if pay_calendar_id else 'none'), location=location_filter or None) }}"
+           class="btn btn-outline-secondary" title="Pay Calendars History">
+            <i class="ri-history-line icon me-1"></i>History
+        </a>
+    </div>
+</div>
+
+<!-- All primary cards in a single row: Employees, Log In/Out, Pay Calendar,
+     Create Pay Calendar, Location. Auto-equal-width (col-md, no fixed
+     number) so these 5 cards always fill the row evenly. -->
+<div class="row g-3 payroll-card-row">
+    <div class="col-6 col-md">
+        {# Opens the Employees modal (defined near the other modals at the
+           bottom of this template) — no longer a dropdown anchored to this
+           card, so it can no longer overlap/compete with the page content
+           below (status card, employee table). #}
+        <div class="card h-100 kpi-card kpi-card-uniform kpi-card-center payroll-accent-card payroll-accent-employees"
+             id="totalEmployeesCard" style="cursor: pointer;" data-bs-toggle="modal" data-bs-target="#employeesModal">
+            <div class="card-body">
+                <div class="text-muted small kpi-label">Employees</div>
+                <div class="kpi-value">{{ stats.total_employees_all }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md">
+        {# Carries this page's current selection forward as pass-through
+           state (home_pay_calendar/home_expense_period; `location` doubles
+           as Attendance's own filter) purely so Attendance's breadcrumb
+           "Payroll" segment can restore it — see attendance()'s breadcrumbs
+           computation. #}
+        <a href="{{ url_for('payroll.attendance', location=location_filter or None, home_pay_calendar=(pay_calendar_id if pay_calendar_id else 'none'), home_expense_period=stats.payroll_expense_period) }}" class="text-decoration-none">
+            <div class="card h-100 kpi-card-uniform kpi-card-center selector-card payroll-accent-card payroll-accent-clockinout" id="clockInOutCard">
+                <div class="card-body">
+                    <div class="text-muted small kpi-label">Log In/Out</div>
+                    <div class="kpi-value-text"><i class="ri-time-line icon kpi-value-icon me-2"></i>Attendance <i class="ri-arrow-right-s-line icon"></i></div>
+                </div>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-md payroll-accent-wrap">
+        <div class="card h-100 kpi-card-uniform kpi-card-center selector-card payroll-accent-card payroll-accent-paycalendar" id="payCalendarCard">
+            <div class="card-body">
+                <div class="text-muted small kpi-label">Pay Calendar</div>
+                <div class="kpi-value-text"><i class="ri-calendar-2-line icon kpi-value-icon me-2"></i>{{ selected_calendar.name if selected_calendar else 'All Months' }} <i class="ri-arrow-down-s-line icon"></i></div>
+            </div>
+        </div>
+        {# The popup is a SIBLING of the card (not a child) so the card's
+           own overflow:hidden (needed for the flush corner accent above)
+           can't clip it — see the .payroll-accent-wrap CSS note. #}
+        <div class="selector-popup" id="payCalendarPopup">
+            {# pay_calendar is always passed explicitly (a real id, or
+               the 'none' sentinel for "All Months") so this link is
+               never mistaken for a bare/fresh page load — see
+               index()'s default-view logic, which only kicks in when
+               the pay_calendar query key is missing entirely.
+               Grouped by year with sticky year headers so a growing
+               list of Pay Calendars doesn't turn into one long
+               undifferentiated scroll. Only lists already-created
+               calendars — creation now lives in its own card. #}
+            <a href="{{ url_for('payroll.index', pay_calendar='none', location=location_filter) if location_filter else url_for('payroll.index', pay_calendar='none') }}"
+               class="selector-popup-item {{ 'active' if not pay_calendar_id else '' }}">All Months</a>
+            {% for year, calendars in pay_calendars_by_year %}
+            <div class="selector-popup-year-header">{{ year }}</div>
+            {% for c in calendars %}
+            <a href="{{ url_for('payroll.index', pay_calendar=c.id, location=location_filter) if location_filter else url_for('payroll.index', pay_calendar=c.id) }}"
+               class="selector-popup-item {{ 'active' if pay_calendar_id == c.id|string else '' }}">{{ c.name }}</a>
+            {% endfor %}
+            {% endfor %}
+            {% if not pay_calendars %}
+            <div class="p-3 text-muted small">No Pay Calendars yet — use "Create Pay Calendar" to add one.</div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-6 col-md">
+        <div class="card h-100 kpi-card-uniform kpi-card-center payroll-accent-card payroll-accent-create" id="createCalendarCard" style="position: relative; cursor: pointer;" data-bs-toggle="modal" data-bs-target="#createCalendarModal">
+            <div class="card-body">
+                <div class="text-muted small kpi-label">Create</div>
+                <div class="kpi-value-text" style="color: var(--sns-primary-dark);">
+                    <i class="ri-calendar-2-line icon kpi-value-icon me-2"></i>Pay Calendar <i class="ri-add-circle-line icon"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md payroll-accent-wrap">
+        <div class="card h-100 kpi-card-uniform kpi-card-center selector-card payroll-accent-card payroll-accent-location" id="locationCard">
+            <div class="card-body">
+                <div class="text-muted small kpi-label">Location</div>
+                <div class="kpi-value-text">
+                    {% set current_location = locations|selectattr('id', 'equalto', location_filter)|list|first if location_filter else None %}
+                    <i class="ri-map-pin-line icon kpi-value-icon me-2"></i>{{ current_location.name if current_location else 'All Locations' }} <i class="ri-arrow-down-s-line icon"></i>
+                </div>
+            </div>
+        </div>
+        {# The popup is a SIBLING of the card (not a child) so the card's
+           own overflow:hidden (needed for the flush corner accent above)
+           can't clip it — see the .payroll-accent-wrap CSS note. #}
+        <div class="selector-popup selector-popup-align-right" id="locationPopup">
+            {% set pc_param = pay_calendar_id if pay_calendar_id else 'none' %}
+            <a href="{{ url_for('payroll.index', pay_calendar=pc_param) }}"
+               class="selector-popup-item {{ 'active' if not location_filter else '' }}">All Locations</a>
+            {% for loc in locations %}
+            <a href="{{ url_for('payroll.index', location=loc.id, pay_calendar=pc_param) }}"
+               class="selector-popup-item {{ 'active' if location_filter == loc.id|string else '' }}">{{ loc.name }}</a>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+{% if pay_calendar_id and selected_calendar %}
+<!-- Selected Pay Calendar's employee view (reuses Cycle Detail's own partial).
+     The "View Full Pay Calendar" link that used to sit here was removed as
+     redundant — the full page shows nothing this dashboard view doesn't
+     already display (same table, same status badge, same Saved/Pending
+     counts). Full Cycle Detail page itself is still reachable from Pay
+     Calendars History and from Employee Profile's breadcrumb trail, so it's
+     not dead code. -->
+<div class="text-muted small text-truncate mb-1">{{ selected_calendar.name }}{{ ' · ' + current_location.name if current_location else '' }}</div>
+<div id="cycleContent" class="payroll-card-row">
+    {% set origin_page = 'home' %}
+    {% include 'payroll/payroll_cycles/_cycle_content.html' with context %}
+</div>
+{% else %}
+<!-- Employee list (general roster) -->
+<div class="card payroll-card-row">
+    <div class="card-header"><h5 class="card-title mb-0 section-header-label"><i class="ri-group-line icon me-2"></i>Employees</h5></div>
+    <div class="card-body p-0">
+        {% if employees %}
+        <div class="table-responsive">
+            <table class="table table-striped table-hover mb-0 emp-table">
+                <thead>
+                    <tr>
+                        <th>Employee ID</th><th>Name</th><th>Position</th>
+                        <th>Department</th><th>Location</th><th class="text-center">Status</th><th class="text-center">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for e in employees %}
+                    <tr class="{{ 'emp-row-inactive' if not e.is_active else '' }}">
+                        <td>{{ e.employee_id }}</td>
+                        <td><strong>{{ e.first_name }} {{ e.last_name }}</strong></td>
+                        <td>{{ e.position_title or '—' }}</td>
+                        <td>{{ e.department_name or '—' }}</td>
+                        <td>{{ e.location_name or '—' }}</td>
+                        <td class="text-center">
+                            {% if e.is_active %}
+                            <span class="badge status-chip-active">Active</span>
+                            {% else %}
+                            <span class="badge status-chip-inactive">Inactive</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-center">
+                            <div class="d-inline-flex gap-2 align-items-center action-btns">
+                                <a href="{{ url_for('payroll.employee_profile', staff_id=e.id, location=location_filter or None) }}" class="btn btn-sm btn-outline-secondary">View</a>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-4">No employees found{{ ' for this location' if location_filter else '' }}.</div>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+<!-- Employees: centered modal (not a dropdown) — count summary, an
+     All/Active/Inactive filter, and the matching employee list. -->
+<div class="modal fade" id="employeesModal" tabindex="-1" aria-labelledby="employeesModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="employeesModalLabel"><i class="ri-group-line icon me-2"></i>Employees</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="small text-muted mb-3" id="employeesPopupSummary">
+                    {{ all_employees_popup|length }} employee{{ 's' if all_employees_popup|length != 1 else '' }}{{ ' at ' + (locations|selectattr('id', 'equalto', location_filter)|list|first).name if location_filter and (locations|selectattr('id', 'equalto', location_filter)|list|first) else ' company-wide' }}
+                </div>
+                {% set active_count = all_employees_popup|selectattr('is_active')|list|length %}
+                {% set inactive_count = all_employees_popup|rejectattr('is_active')|list|length %}
+                <div class="kpi-switch mb-3" id="employeesFilterSwitch">
+                    <button type="button" class="active" data-filter="all">All ({{ all_employees_popup|length }})</button>
+                    <button type="button" data-filter="active">Active ({{ active_count }})</button>
+                    <button type="button" data-filter="inactive">Inactive ({{ inactive_count }})</button>
+                </div>
+                <div id="employeesPopupList" style="max-height: 360px; overflow-y: auto;">
+                    {% for e in all_employees_popup %}
+                    <div class="selector-popup-item kpi-drill-item" data-status="{{ 'active' if e.is_active else 'inactive' }}">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <strong>{{ e.first_name }} {{ e.last_name }}</strong>
+                            {% if e.is_active %}
+                            <span class="badge status-chip-active">Active</span>
+                            {% else %}
+                            <span class="badge status-chip-inactive">Inactive</span>
+                            {% endif %}
+                        </div>
+                        <div class="text-muted small">{{ e.position_title or e.department_name or 'No role set' }}{{ ' · ' + e.department_name if e.position_title and e.department_name else '' }} · {{ e.location_name or 'No location' }}</div>
+                    </div>
+                    {% else %}
+                    <div class="p-3 text-muted small">No employees found.</div>
+                    {% endfor %}
+                    <div class="p-3 text-muted small d-none" id="employeesPopupEmpty">No employees match this filter.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Create Pay Calendar: calendar-style year + month picker -->
+<div class="modal fade" id="createCalendarModal" tabindex="-1" aria-labelledby="createCalendarModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="createCalendarModalLabel"><i class="ri-calendar-2-line icon me-2"></i>Create Pay Calendar</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="cal-picker-year-nav">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="calPickerPrevYear" aria-label="Previous year"><i class="ri-arrow-left-s-line icon"></i></button>
+                    <span class="cal-picker-year-label" id="calPickerYearLabel"></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="calPickerNextYear" aria-label="Next year"><i class="ri-arrow-right-s-line icon"></i></button>
+                </div>
+                <div class="cal-picker-month-grid" id="calPickerMonthGrid"></div>
+                <div class="small text-muted mt-2">Greyed-out months already have a Pay Calendar.</div>
+                <div id="calPickerFeedback" class="mt-2"></div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Only one of these floating popups can be open at a time: opening any one
+// of them closes every other one first (not just itself), so two never
+// overlap on screen.
+var ALL_SELECTOR_POPUPS = [];
+function wireSelectorPopup(cardId, popupId) {
+    var card = document.getElementById(cardId);
+    var popup = document.getElementById(popupId);
+    ALL_SELECTOR_POPUPS.push(popup);
+    card.addEventListener('click', function (e) {
+        var wasOpen = popup.classList.contains('open');
+        ALL_SELECTOR_POPUPS.forEach(function (p) { p.classList.remove('open'); });
+        if (!wasOpen) popup.classList.add('open');
+        e.stopPropagation();
+    });
+    popup.addEventListener('click', function (e) { e.stopPropagation(); });
+}
+document.addEventListener('click', function () {
+    ALL_SELECTOR_POPUPS.forEach(function (p) { p.classList.remove('open'); });
+});
+wireSelectorPopup('payCalendarCard', 'payCalendarPopup');
+wireSelectorPopup('locationCard', 'locationPopup');
+// Employees is now a Bootstrap modal (data-bs-toggle="modal"), not one of
+// these dropdown popups — Bootstrap handles its own open/close/backdrop.
+
+// Payroll Expense header card: clicking anywhere on it opens the full
+// details view, EXCEPT the period-filter button group — those update the
+// amount live via AJAX (expense_stats) without navigating anywhere.
+(function () {
+    var card = document.getElementById('expenseHeaderCard');
+    var group = card.querySelector('.expense-header-group');
+    var LOCATION_FILTER = '{{ location_filter or "" }}';
+    var PAY_CALENDAR_ID = '{{ pay_calendar_id if pay_calendar_id else "none" }}';
+    var currentPeriod = '{{ stats.payroll_expense_period }}';
+
+    // Mirrors the current period into the URL (without a navigation/reload
+    // — replaceState only swaps the address bar, same document stays live)
+    // purely so the address bar's own query string reflects this filter.
+    // Without this, Back from a later page always lands on a document
+    // whose URL never recorded the period, so the server re-rendered the
+    // default ('this_month') instead of what was actually selected — this
+    // is what makes Back look like it "undoes" the choice.
+    function reflectPeriodInUrl(period) {
+        var url = new URL(window.location.href);
+        url.searchParams.set('expense_period', period);
+        history.replaceState(history.state, '', url.toString());
+    }
+    reflectPeriodInUrl(currentPeriod);
+
+    card.addEventListener('click', function (e) {
+        if (group.contains(e.target)) return; // filter click — handled below, don't navigate
+        // pay_calendar carried purely as pass-through state so Expense
+        // Details' breadcrumb "Payroll" segment can restore it — see
+        // expense_details()'s breadcrumbs computation.
+        var params = new URLSearchParams({ period: currentPeriod, pay_calendar: PAY_CALENDAR_ID });
+        if (LOCATION_FILTER) params.set('location', LOCATION_FILTER);
+        window.location.href = '{{ url_for("payroll.expense_details") }}?' + params.toString();
+    });
+
+    var amountEl = document.getElementById('expenseAmount');
+    // Guards against the classic rapid-filter-click race: an OLDER request
+    // (e.g. "6M", slow) resolving AFTER a NEWER one (e.g. "This Mo", fast)
+    // and stomping the correct, more-recent amount back to the wrong value.
+    // requestToken makes every fetch's result self-check "am I still the
+    // latest request?" before touching the DOM; the AbortController on top
+    // additionally cancels the outdated request outright instead of just
+    // letting it finish and be ignored.
+    var requestToken = 0;
+    var activeController = null;
+
+    function fetchExpenseStats(period) {
+        var myToken = ++requestToken;
+        if (activeController) activeController.abort();
+        activeController = new AbortController();
+
+        amountEl.classList.add('expense-header-amount-loading');
+        var params = new URLSearchParams({ period: period });
+        if (LOCATION_FILTER) params.set('location', LOCATION_FILTER);
+        fetch('{{ url_for("payroll.expense_stats") }}?' + params.toString(), { signal: activeController.signal })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (myToken !== requestToken) return; // a newer request has since started — ignore this stale reply
+                amountEl.classList.remove('expense-header-amount-loading');
+                if (data.success) {
+                    amountEl.textContent = '₹' + Math.round(data.amount).toLocaleString('en-IN');
+                } else {
+                    showRetryToast(period);
+                }
+            })
+            .catch(function (err) {
+                if (err.name === 'AbortError' || myToken !== requestToken) return; // superseded, not a real failure
+                amountEl.classList.remove('expense-header-amount-loading');
+                showRetryToast(period);
+            });
+    }
+
+    function showRetryToast(period) {
+        showToast('danger', 'Could not update Payroll Expense. <button type="button" class="btn btn-sm btn-light ms-2 expense-retry-btn">Retry</button>');
+        var retryBtn = document.querySelector('.expense-retry-btn');
+        if (retryBtn) retryBtn.addEventListener('click', function () { fetchExpenseStats(period); });
+    }
+
+    group.querySelectorAll('button').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            group.querySelectorAll('button').forEach(function (b) { b.classList.remove('active'); });
+            btn.classList.add('active');
+            currentPeriod = btn.getAttribute('data-period');
+            reflectPeriodInUrl(currentPeriod);
+            fetchExpenseStats(currentPeriod);
+        });
+    });
+})();
+
+// If this page is restored from the browser's back/forward cache (bfcache
+// — e.g. hitting the physical Back button after navigating to Attendance/
+// Employee Profile/etc. and back), the browser can repaint the exact DOM
+// snapshot from before without re-running a fresh request, which is the
+// classic way a page ends up SHOWING a stale employee list/count until a
+// manual refresh forces a real reload. Forcing a reload specifically when
+// event.persisted is true (bfcache restore) keeps normal forward
+// navigation/first loads untouched — this only fires on that one case.
+window.addEventListener('pageshow', function (e) {
+    if (e.persisted) window.location.reload();
+});
+
+// Active/Inactive/All filter WITHIN the Employees popup — filters the
+// already-rendered list client-side (no extra request needed, same
+// location-scoped employee set the popup was built from), instead of the
+// old separate "Active Employees" card + toggle.
+(function () {
+    var switchGroup = document.getElementById('employeesFilterSwitch');
+    if (!switchGroup) return;
+    var items = document.querySelectorAll('#employeesPopupList .kpi-drill-item');
+    var emptyMsg = document.getElementById('employeesPopupEmpty');
+
+    // Re-stripes whichever rows are currently VISIBLE, in visible order —
+    // so row 1 of any filtered view always starts on the "odd" (white)
+    // style instead of inheriting whatever position it happened to have in
+    // the full, unfiltered list.
+    function restripe() {
+        var visibleIndex = 0;
+        items.forEach(function (item) {
+            if (item.classList.contains('d-none')) return;
+            item.classList.toggle('zebra-even', visibleIndex % 2 === 1);
+            visibleIndex++;
+        });
+    }
+    restripe();
+
+    switchGroup.querySelectorAll('button').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var filter = btn.dataset.filter;
+            switchGroup.querySelectorAll('button').forEach(function (b) { b.classList.remove('active'); });
+            btn.classList.add('active');
+            var visibleCount = 0;
+            items.forEach(function (item) {
+                var match = filter === 'all' || item.dataset.status === filter;
+                item.classList.toggle('d-none', !match);
+                if (match) visibleCount++;
+            });
+            if (emptyMsg) emptyMsg.classList.toggle('d-none', visibleCount !== 0);
+            restripe();
+        });
+    });
+})();
+
+// Centered success popup — brief (1.5s), page-centered confirmation shown
+// after a new Pay Calendar is created. Auto-dismisses after exactly 1.5s;
+// clicking outside the card (or the card itself) dismisses it early.
+function showSuccessPopup(title) {
+    var overlay = document.createElement('div');
+    overlay.className = 'success-popup-overlay';
+    overlay.innerHTML =
+        '<div class="success-popup-card">' +
+        '<i class="ri-checkbox-circle-fill icon success-popup-icon"></i>' +
+        '<div class="success-popup-title"></div>' +
+        '</div>';
+    overlay.querySelector('.success-popup-title').textContent = title;
+    document.body.appendChild(overlay);
+
+    function dismiss() { if (overlay.parentNode) overlay.remove(); }
+    overlay.addEventListener('click', dismiss);
+    setTimeout(dismiss, 1500);
+}
+
+// Create Pay Calendar: calendar-style year + month picker (replaces the old
+// two disconnected Month/Year <select> dropdowns). Supports a 100-year
+// range (current year ± 50) via prev/next year navigation; months that
+// already have a Pay Calendar are greyed out and unclickable.
+(function () {
+    var MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    var CURRENT_YEAR = new Date().getFullYear();
+    var MIN_YEAR = CURRENT_YEAR - 50;
+    var MAX_YEAR = CURRENT_YEAR + 50;
+    var existingPeriods = {{ existing_periods|tojson }}; // ["YYYY-M", ...]
+    var pickerYear = {{ next_year }};
+
+    var yearLabel = document.getElementById('calPickerYearLabel');
+    var grid = document.getElementById('calPickerMonthGrid');
+    var feedback = document.getElementById('calPickerFeedback');
+    var prevBtn = document.getElementById('calPickerPrevYear');
+    var nextBtn = document.getElementById('calPickerNextYear');
+    var modalEl = document.getElementById('createCalendarModal');
+
+    function renderGrid() {
+        yearLabel.textContent = pickerYear;
+        prevBtn.disabled = pickerYear <= MIN_YEAR;
+        nextBtn.disabled = pickerYear >= MAX_YEAR;
+        grid.innerHTML = '';
+        MONTH_NAMES.forEach(function (name, idx) {
+            var month = idx + 1;
+            var key = pickerYear + '-' + month;
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'cal-picker-month-btn';
+            btn.textContent = name;
+            if (existingPeriods.indexOf(key) !== -1) {
+                btn.disabled = true;
+            } else {
+                btn.addEventListener('click', function () { createCalendar(month, pickerYear, btn); });
+            }
+            grid.appendChild(btn);
+        });
+    }
+
+    prevBtn.addEventListener('click', function () { if (pickerYear > MIN_YEAR) { pickerYear--; renderGrid(); } });
+    nextBtn.addEventListener('click', function () { if (pickerYear < MAX_YEAR) { pickerYear++; renderGrid(); } });
+    modalEl.addEventListener('show.bs.modal', function () {
+        pickerYear = {{ next_year }};
+        feedback.innerHTML = '';
+        renderGrid();
+    });
+
+    function createCalendar(month, year, btn) {
+        var originalText = btn.textContent;
+        grid.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+        btn.innerHTML = '<i class="ri-loader-4-line icon"></i>';
+        feedback.innerHTML = '';
+
+        fetch('{{ url_for("payroll.payroll_cycles") }}', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ month: month, year: year })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (data.success) {
+                var modal = bootstrap.Modal.getInstance(modalEl);
+                if (modal) modal.hide();
+                showSuccessPopup(data.calendar_name + ' created successfully');
+                // Navigates once the popup's own 1.5s lifetime is up — the
+                // fresh page load is what makes the new calendar show up in
+                // the Pay Calendar list/dropdown with no manual refresh.
+                setTimeout(function () { window.location.href = '{{ url_for("payroll.index") }}?pay_calendar=' + data.cycle_id; }, 1500);
+            } else {
+                renderGrid();
+                feedback.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + data.message + '</div>';
+            }
+        })
+        .catch(function () {
+            renderGrid();
+            feedback.innerHTML = '<div class="alert alert-danger py-2 mb-0">Network error creating the Pay Calendar.</div>';
+        });
+    }
+})();
+
+{% if pay_calendar_id and selected_calendar %}
+// Reuse the same live-refresh/openCalculator machinery Cycle Detail uses,
+// since this page includes the identical _cycle_content.html partial.
+function setInnerHtmlAndRunScripts(container, html) {
+    container.innerHTML = html;
+    Array.from(container.querySelectorAll('script')).forEach(function (oldScript) {
+        var newScript = document.createElement('script');
+        Array.from(oldScript.attributes).forEach(function (attr) { newScript.setAttribute(attr.name, attr.value); });
+        newScript.textContent = oldScript.textContent;
+        oldScript.parentNode.replaceChild(newScript, oldScript);
+    });
+}
+
+function openCalculator(cycleId, staffId, employeeName) {
+    var modalHtml = '<div class="modal fade" id="calculatorModal" tabindex="-1" aria-hidden="true">' +
+        '<div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">' +
+        '<div class="modal-header"><h5 class="modal-title" id="calculatorModalLabel"><i class="ri-money-rupee-circle-line icon me-2"></i>Pay Calculator — ' + employeeName + '</h5>' +
+        '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>' +
+        '<div class="modal-body" id="calculatorModalBody"><div class="text-center py-4"><div class="spinner-border" role="status"><span class="visually-hidden">Loading...</span></div></div></div>' +
+        '</div></div></div>';
+    var existingModal = document.getElementById('calculatorModal');
+    if (existingModal) existingModal.remove();
+    document.body.insertAdjacentHTML('beforeend', modalHtml);
+    var body = document.getElementById('calculatorModalBody');
+    var modal = new bootstrap.Modal(document.getElementById('calculatorModal'));
+    modal.show();
+
+    fetch(`/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate`)
+        .then(function (r) { return r.text(); })
+        .then(function (html) { setInnerHtmlAndRunScripts(body, html); })
+        .catch(function (err) {
+            body.innerHTML = '<div class="alert alert-danger">Error loading the calculator. Please try again.</div>';
+        });
+}
+
+var CYCLE_ID = '{{ selected_calendar.id }}';
+var LOCATION_FILTER = '{{ location_filter or "" }}';
+
+function refreshCycleContent() {
+    var url = `/payroll/payroll-cycles/${CYCLE_ID}/content?origin=home` + (LOCATION_FILTER ? `&location=${LOCATION_FILTER}` : '');
+    return fetch(url)
+        .then(function (r) { return r.text(); })
+        .then(function (html) { document.getElementById('cycleContent').innerHTML = html; })
+        .catch(function (err) { console.error('Error refreshing cycle content:', err); });
+}
+window.refreshCycleContent = refreshCycleContent;
+{% endif %}
+</script>
+{% endblock %}
