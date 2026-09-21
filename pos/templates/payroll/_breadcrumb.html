@@ -5,23 +5,29 @@
    is falsy: it renders as the current, non-clickable segment; every
    earlier entry renders as a real link.
 
-   Alongside the trail sit explicit Back/Forward step buttons. They are
-   plain calls to the browser's own history.back()/forward() — every
-   breadcrumb segment (and every other in-app link) is a normal navigation
-   that pushes a real history entry, so riding the browser's native session
-   history is what keeps all three navigation methods (breadcrumb clicks,
-   Back, Forward) permanently in sync with each other and with what's
-   actually on screen; there's no separate/parallel "position" to drift out
-   of sync. A small sessionStorage-backed index (set once per page via
-   history.replaceState, restored as-is on an actual back/forward) is only
-   used to know whether a Back/Forward step currently EXISTS, since the
-   History API itself exposes no "can I go forward" check. #}
+   Back is a real link to the second-to-last breadcrumb (the true parent
+   page this one was actually reached from, per that route's own explicit
+   query-param chain — e.g. attendance_timesheet()'s ts_origin=profile
+   branch vs its default Attendance-origin branch), NOT window.history.
+   back(). This was a real bug: Employee Profile -> Timesheet -> Back could
+   land somewhere other than the actual page the user came from whenever
+   Employee Profile itself was reached via a different route each time (a
+   plain history.back() only reflects the literal browser tab history,
+   which doesn't always match the logical page chain a redirect or a
+   non-pushing navigation produced) — using the same explicit breadcrumb
+   data that already correctly reconstructs the "Requested"/"Applied"-style
+   trail sidesteps that entirely. Forward has no equivalent explicit
+   target, so it still rides the browser's own history.forward(); a small
+   sessionStorage-backed index (set once per page via history.replaceState,
+   restored as-is on an actual back/forward) is only used to know whether a
+   Forward step currently EXISTS, since the History API itself exposes no
+   "can I go forward" check. #}
 <style>
-.payroll-breadcrumb-bar { display: flex; align-items: center; gap: .75rem; margin-bottom: 1.1rem; flex-wrap: wrap; }
-.payroll-nav-steps { display: flex; align-items: center; gap: .35rem; flex-shrink: 0; }
+.payroll-breadcrumb-bar { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.1rem; flex-wrap: wrap; }
+.payroll-nav-steps { display: flex; align-items: center; gap: .4rem; flex-shrink: 0; }
 .payroll-nav-step-btn {
-    display: inline-flex; align-items: center; gap: .2rem; border: 1px solid var(--sns-border);
-    background: var(--sns-surface); color: var(--sns-ink); border-radius: 8px; padding: .3rem .55rem;
+    display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--sns-border);
+    background: var(--sns-surface); color: var(--sns-ink); border-radius: 8px; padding: .3rem .6rem;
     font-size: .82rem; font-weight: 600; cursor: pointer; line-height: 1;
 }
 .payroll-nav-step-btn:hover:not(:disabled) { background: var(--sns-primary-soft); color: var(--sns-primary-dark); border-color: var(--sns-primary-soft); }
@@ -37,11 +43,18 @@
 .payroll-breadcrumb-sep { color: var(--sns-muted); opacity: .55; font-size: 1rem; }
 .payroll-breadcrumb-current { color: var(--sns-ink); font-weight: 700; }
 </style>
+{% set parent_crumb = breadcrumbs[-2] if breadcrumbs|length > 1 else None %}
 <div class="payroll-breadcrumb-bar">
     <div class="payroll-nav-steps">
-        <button type="button" id="payrollNavBack" class="payroll-nav-step-btn" data-nav-dir="back" title="Back">
+        {% if parent_crumb and parent_crumb.url %}
+        <a href="{{ parent_crumb.url }}" class="payroll-nav-step-btn" title="Back to {{ parent_crumb.label }}">
+            <i class="ri-arrow-left-s-line icon"></i>Back
+        </a>
+        {% else %}
+        <button type="button" class="payroll-nav-step-btn" disabled title="Back">
             <i class="ri-arrow-left-s-line icon"></i>Back
         </button>
+        {% endif %}
         <button type="button" id="payrollNavForward" class="payroll-nav-step-btn" data-nav-dir="forward" title="Forward">
             Forward<i class="ri-arrow-right-s-line icon"></i>
         </button>
@@ -85,14 +98,10 @@
     var minIdx = parseInt(sessionStorage.getItem(MIN_KEY), 10);
     var maxIdx = parseInt(sessionStorage.getItem(MAX_KEY), 10);
 
-    var backBtn = document.getElementById('payrollNavBack');
+    // Back is now a plain server-rendered link to the explicit parent
+    // breadcrumb (see the template markup above) — no JS wiring needed.
     var fwdBtn = document.getElementById('payrollNavForward');
-    var canGoBack = idx > minIdx;
     var canGoForward = idx < maxIdx;
-    if (backBtn) {
-        backBtn.disabled = !canGoBack;
-        backBtn.addEventListener('click', function () { window.history.back(); });
-    }
     if (fwdBtn) {
         fwdBtn.disabled = !canGoForward;
         fwdBtn.classList.toggle('show', canGoForward);

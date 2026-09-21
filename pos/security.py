@@ -30,7 +30,16 @@ def init_security_schema_and_seed():
 ROLE_WORKER = 'worker'
 ROLE_MANAGER = 'manager'
 ROLE_ADMIN = 'admin'
-VALID_ROLES = (ROLE_WORKER, ROLE_MANAGER, ROLE_ADMIN)
+# A plain staff member (not a store manager) who signs in with an email that
+# matches an existing staff.email but isn't in ADMIN_EMAILS — routed to the
+# Employee Self-Service Portal (routes/portal.py) instead of anything else in
+# this app. Deliberately granted NO permission codes (see role_permission_codes
+# below) — every existing module guard (payroll_access_guard, the various
+# require_module_view checks) already denies any role with an empty permission
+# set, so this role is blocked from Orders/Inventory/Payroll/etc. automatically,
+# with zero changes needed to those other blueprints.
+ROLE_EMPLOYEE = 'employee'
+VALID_ROLES = (ROLE_WORKER, ROLE_MANAGER, ROLE_ADMIN, ROLE_EMPLOYEE)
 
 # Permission codes granted to a "worker" — which in this business is the
 # STORE MANAGER who runs a location: they place orders and own the staff
@@ -68,7 +77,37 @@ def role_permission_codes(role: Optional[str]) -> Set[str]:
         return _all_permission_codes()
     if role == ROLE_MANAGER:
         return {c for c in _all_permission_codes() if not c.startswith('users.')}
+    if role == ROLE_EMPLOYEE:
+        # Deliberately empty — an employee's entire experience lives in the
+        # dedicated Employee Portal (routes/portal.py), which does its own
+        # role check rather than going through has_permission() at all. No
+        # module guard elsewhere in the app grants access on an empty set.
+        return set()
     return set(WORKER_PERMISSION_CODES)
+
+
+MSG_PORTAL_DISABLED = 'Your portal access has been disabled. Please contact your administrator.'
+MSG_EMPLOYEE_INACTIVE = 'Your employee account has been deactivated. Please contact your administrator.'
+
+
+def employee_access_block_message(staff_id) -> Optional[str]:
+    """Why this staff member may not sign in / stay signed in, or None if
+    they may. An employee can use the Employee Portal only while BOTH
+    staff.portal_login_enabled (Employee Accounts > Login Access) and
+    staff.is_active (Employee Profile > Active/Inactive) are on. Nothing is
+    ever deleted by either switch — flipping them back on restores access
+    with all attendance, leave, payroll and profile data exactly as it was."""
+    if not staff_id:
+        return None
+    row = execute_query_one(
+        "SELECT is_active, portal_login_enabled FROM staff WHERE id = %s", (staff_id,))
+    if not row:
+        return None
+    if row.get('is_active') is False:
+        return MSG_EMPLOYEE_INACTIVE
+    if row.get('portal_login_enabled') is False:
+        return MSG_PORTAL_DISABLED
+    return None
 
 
 def _get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
@@ -95,6 +134,37 @@ def get_or_create_current_user() -> Optional[Dict[str, Any]]:
     if user and email.lower() in admin_emails() and user.get('role') != ROLE_ADMIN:
         execute_query("UPDATE users SET role=%s WHERE id=%s", (ROLE_ADMIN, user['id']))
         user['role'] = ROLE_ADMIN
+
+    # Bootstrap: a non-admin email that matches an existing staff record
+    # (case-insensitive — Google's own email casing and whatever an admin
+    # typed into Staff can differ) becomes an 'employee', routed to the
+    # Employee Portal. Re-checked on every request (like the admin bootstrap
+    # above), so a staff row added AFTER someone's first login still takes
+    # effect on their next page load, not just at login time. Only fires
+    # while the account is still at the untouched 'worker' default — never
+    # overrides a role an admin deliberately set via Users & Access (e.g. a
+    # store manager who also happens to have a staff record keeps their
+    # manager role).
+    if user and user.get('role') == ROLE_WORKER and email.lower() not in admin_emails():
+        staff_row = execute_query_one("SELECT id FROM staff WHERE LOWER(email) = %s", (email.lower(),))
+        if staff_row:
+            execute_query("UPDATE users SET role=%s, staff_id=%s WHERE id=%s",
+                          (ROLE_EMPLOYEE, staff_row['id'], user['id']))
+            user['role'] = ROLE_EMPLOYEE
+            user['staff_id'] = staff_row['id']
+
+    # A disabled / deactivated employee loses portal access immediately —
+    # even mid-session and regardless of login method (Google or password) —
+    # because this runs on every request. Treated like "not logged in"; the
+    # reason is stashed so the caller can show the right message. Only the
+    # 'employee' role is affected; nothing is deleted, and re-enabling the
+    # employee restores access on their next sign-in.
+    if user and user.get('role') == ROLE_EMPLOYEE and user.get('staff_id'):
+        block = employee_access_block_message(user['staff_id'])
+        if block:
+            g._sn_access_blocked = block
+            g._sn_current_user = None
+            return None
 
     # A deactivated user has no current-user identity — every login_required /
     # permission_required check downstream treats this exactly like "not
@@ -130,6 +200,12 @@ def has_permission(code: str) -> bool:
 def is_store_manager() -> bool:
     """True for the worker role — a store manager scoped to one store."""
     return current_user_role() == ROLE_WORKER
+
+
+def is_employee() -> bool:
+    """True for the employee role — a plain staff member scoped to the
+    Employee Self-Service Portal (routes/portal.py), nothing else."""
+    return current_user_role() == ROLE_EMPLOYEE
 
 
 def assigned_location_id() -> Optional[str]:

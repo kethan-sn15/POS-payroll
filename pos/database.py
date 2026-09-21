@@ -179,6 +179,22 @@ def init_user_admin_schema():
     execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS bank_account_number VARCHAR(50)")
     execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS ifsc_code VARCHAR(20)")
     execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS monthly_salary DECIMAL(10,2)")
+    # Per-employee Hourly vs Monthly pay mode. Default 'monthly' for every
+    # existing employee, so the existing Payable Days x Per Day Pay formula
+    # (routes/payroll.py save_salary_calculation) stays unchanged unless an
+    # admin explicitly switches someone to Hourly. hourly_paid_leave defaults
+    # to FALSE (unpaid leave for Hourly staff) — per-employee, admin-editable.
+    execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS pay_mode VARCHAR(10) DEFAULT 'monthly'")
+    execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS hourly_rate DECIMAL(10,2)")
+    execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS hourly_paid_leave BOOLEAN DEFAULT FALSE")
+    # payroll_entries itself is only created by the one-time database_setup.sql
+    # (not by any block in this file), so its own column additions normally
+    # live there too — but that script isn't re-run automatically against an
+    # already-provisioned database, so this one column needs the same
+    # self-healing treatment as everything else in this function to actually
+    # reach an existing deployment. Snapshots which formula (Monthly/Hourly)
+    # produced a given saved row — see routes/payroll.py save_salary_calculation.
+    execute_query("ALTER TABLE payroll_entries ADD COLUMN IF NOT EXISTS pay_mode VARCHAR(10) DEFAULT 'monthly'")
     # Optional demographic field used by the Staff and Payroll employee profiles.
     # This is additive so existing databases update automatically on startup.
     execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS gender VARCHAR(30)")
@@ -415,6 +431,49 @@ def init_attendance_schema():
     execute_query("CREATE INDEX IF NOT EXISTS idx_attendance_leave_marks_staff_date "
                   "ON attendance_leave_marks(staff_id, mark_date);")
 
+    # attendance_leave_conflicts: one row per staff_id+conflict_date where an
+    # approved leave request overlaps a date that ALREADY has real logged
+    # hours (attendance_records.clock_in_time set, hours > 0). Recording this
+    # as its own row — rather than overwriting anything on attendance_records
+    # or leave_requests — is what lets both facts (worked AND approved-leave)
+    # coexist instead of one silently clobbering the other (see
+    # routes/payroll.py's approve_leave()/_detect_leave_attendance_conflicts).
+    # pay_resolution is auto-set to 'worked' the moment a conflict is
+    # detected (routes/payroll.py's _detect_leave_attendance_conflicts) — no
+    # more manual "Needs Review" admin step. resolved_by is the acting
+    # admin's real session identity (name/email) for a manual override, or
+    # the literal string 'system (auto-resolved)' for the normal automatic
+    # path — same plain-text pattern as leave_requests.approved_by (see
+    # init_leave_requests_reviewer_schema), never a staff record.
+    execute_query("""
+        CREATE TABLE IF NOT EXISTS attendance_leave_conflicts (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            staff_id UUID REFERENCES staff(id) NOT NULL,
+            conflict_date DATE NOT NULL,
+            leave_request_id UUID REFERENCES leave_requests(id),
+            pay_resolution VARCHAR(20),
+            resolved_by TEXT,
+            resolved_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(staff_id, conflict_date)
+        );
+    """)
+    execute_query("CREATE INDEX IF NOT EXISTS idx_attendance_leave_conflicts_staff_date "
+                  "ON attendance_leave_conflicts(staff_id, conflict_date);")
+    execute_query("CREATE INDEX IF NOT EXISTS idx_attendance_leave_conflicts_unresolved "
+                  "ON attendance_leave_conflicts(pay_resolution) WHERE pay_resolution IS NULL;")
+    # One-time backfill for any conflict rows created before the Needs Review
+    # UI was removed: they already counted as a payable Worked day (NULL was
+    # always the "defaults to worked" state — see _effective_leave_dates()),
+    # this just makes that permanent/explicit so there's no leftover
+    # unresolved state anywhere once this runs. Safe to re-run: a no-op once
+    # every row has a resolution.
+    execute_query("""
+        UPDATE attendance_leave_conflicts SET pay_resolution = 'worked',
+            resolved_by = 'system (auto-resolved)', resolved_at = CURRENT_TIMESTAMP
+        WHERE pay_resolution IS NULL
+    """)
+
 
 def init_payroll_profile_overrides_schema():
     """Payroll's own Contact/Bank/Salary corrections for an employee — see
@@ -443,6 +502,251 @@ def init_payroll_profile_overrides_schema():
         );
     """)
     execute_query("ALTER TABLE payroll_profile_overrides ALTER COLUMN bank_account_number TYPE VARCHAR(64)")
+
+    # pay_mode/hourly_rate: relocated here from staff.pay_mode/staff.hourly_rate
+    # (routes/staff.py, off-limits) — this is now the SOLE source of truth
+    # Payroll's own code reads, never staff.pay_mode/staff.hourly_rate again.
+    # Defaults 'monthly' for any employee with no override row yet (matches
+    # the COALESCE(pov.pay_mode, 'monthly') fallback used everywhere this is
+    # read in routes/payroll.py).
+    execute_query("ALTER TABLE payroll_profile_overrides ADD COLUMN IF NOT EXISTS pay_mode VARCHAR(20)")
+    execute_query("ALTER TABLE payroll_profile_overrides ADD COLUMN IF NOT EXISTS hourly_rate DECIMAL(10,2)")
+
+    # One-time defensive backfill: any staff member ALREADY configured as
+    # Hourly on the (still off-limits) Staff module, who doesn't yet have a
+    # payroll_profile_overrides row at all, gets one seeded from their
+    # current staff.pay_mode/staff.hourly_rate — so switching the read path
+    # over to this table can never silently reset an already-Hourly
+    # employee back to Monthly. A no-op once every such employee has a row
+    # (ON CONFLICT DO NOTHING), and irrelevant for anyone already Monthly
+    # (the COALESCE default already covers them with no row needed).
+    execute_query("""
+        INSERT INTO payroll_profile_overrides (staff_id, pay_mode, hourly_rate)
+        SELECT id, pay_mode, hourly_rate FROM staff
+        WHERE pay_mode = 'hourly'
+        ON CONFLICT (staff_id) DO NOTHING
+    """)
+
+
+def init_leave_requests_reviewer_schema():
+    """leave_requests.approved_by used to be a UUID FK to staff.id, populated
+    via get_current_staff_id() whenever an admin approved/rejected a
+    request. The problem: the acting admin isn't necessarily a staff
+    member at all, and get_current_staff_id() auto-provisions a minimal
+    staff record the moment one doesn't exist — this is exactly what
+    produced the EMP006/EMP007 fake-employee cleanup. Repurposed to a
+    plain TEXT column instead, storing the acting admin's real session
+    identity (their Google account name, falling back to email — see
+    routes/payroll.py's approve_leave/reject_leave) captured AT THE TIME
+    of the action. No FK, so no staff record is ever required or created
+    just to record who reviewed a request. Safe to run on every startup:
+    dropping an already-absent constraint and re-asserting an
+    already-correct column type are both no-ops."""
+    execute_query("ALTER TABLE leave_requests DROP CONSTRAINT IF EXISTS leave_requests_approved_by_fkey")
+    execute_query("ALTER TABLE leave_requests ALTER COLUMN approved_by TYPE TEXT USING approved_by::text")
+
+
+def init_portal_auth_schema():
+    """Employee Self-Service Portal login — email + password, stored on the
+    staff row itself and completely separate from the admin Google OAuth
+    flow (users.email/users.role). password_hash is NULL until an admin
+    sets one (see routes/portal.py's set_password helper); a staff member
+    with no password set simply can't use /portal/login yet. Hashing is
+    werkzeug.security's salted method (see routes/portal.py) — this table
+    only ever stores the hash, never a plain password."""
+    execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)")
+    # Login Access (Employee Accounts, Part 4): whether this employee's
+    # Portal login is allowed at all — deliberately independent of
+    # staff.is_active (general HR active/inactive status). Defaults TRUE so
+    # no existing employee is silently locked out the moment this column is
+    # added; an admin toggles it off per-employee from Employee Accounts.
+    execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS portal_login_enabled BOOLEAN NOT NULL DEFAULT TRUE")
+
+
+def init_portal_password_encryption_schema():
+    """Policy reversal: Employee Portal passwords (staff.password_hash) move
+    from one-way hashing to reversible encryption (see password_vault.py),
+    so an admin can view an employee's real current password on demand
+    (routes/payroll.py's employee_accounts_reveal_password). Admin's own
+    login (users.password_hash) is untouched — remains hashed.
+
+    password_encrypted is the new source of truth going forward; the
+    pre-existing password_hash column is left in place (untouched, not
+    migrated — a hash cannot be decrypted) purely so login still works for
+    an employee who hasn't reset since this change, and so the UI can show
+    a "Not viewable — please reset to enable viewing" state for them
+    instead of erroring. Every password set/reset from here on (admin-set
+    in Employee Accounts, or the employee's own OTP self-reset) writes
+    password_encrypted and clears password_hash, fully migrating that one
+    employee to the new scheme."""
+    execute_query("ALTER TABLE staff ADD COLUMN IF NOT EXISTS password_encrypted TEXT")
+
+
+def init_password_migration_backup_schema():
+    """Backup table for migrate_legacy_passwords.py's one-time auto-migration
+    of employees still on the old hashed password scheme. Every row's
+    pre-migration password_hash is copied here (never decryptable, but kept
+    for record/rollback-reference) before it's cleared on `staff`, so the
+    destructive part of that migration (overwriting password_hash) always
+    has a backup taken first."""
+    execute_query("""
+        CREATE TABLE IF NOT EXISTS staff_password_migration_backups (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            staff_id UUID REFERENCES staff(id) NOT NULL,
+            old_password_hash VARCHAR(255) NOT NULL,
+            migrated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+
+
+def init_attendance_breaks_schema():
+    """On Break status (Part 6): a separate table from attendance_records
+    rather than new columns on it, so the existing one-row-per-staff-per-day
+    UNIQUE(staff_id, record_date) design is untouched and multiple breaks
+    per day are naturally supported. "Currently on break" == a row for
+    today with break_end IS NULL. Break time is tracking-only, same as all
+    attendance data — never affects pay; it's subtracted out of the
+    working-hours figure shown on the Attendance/Timesheet/Portal pages
+    only (see routes/payroll.py's _hours_worked_for_record and the
+    equivalent portal.py computations)."""
+    execute_query("""
+        CREATE TABLE IF NOT EXISTS attendance_breaks (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            staff_id UUID REFERENCES staff(id) NOT NULL,
+            record_date DATE NOT NULL,
+            break_start TIMESTAMP NOT NULL,
+            break_end TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    execute_query("CREATE INDEX IF NOT EXISTS idx_attendance_breaks_staff_date "
+                  "ON attendance_breaks(staff_id, record_date);")
+
+
+def init_leave_requests_applied_range_schema():
+    """Part 5 — partial multi-day leave conflict resolution. When an
+    employee has already logged real hours on the leading date(s) of a
+    leave range before it gets approved, those dates are excluded (recorded
+    as attendance_leave_conflicts, resolved 'worked') and the leave is
+    applied starting from the first date in the range with no logged
+    hours. applied_start_date/applied_end_date capture that adjusted range
+    for display and for Pay Calculator's day-count purposes, while
+    start_date/end_date keep recording exactly what was originally
+    requested. NULL means "no adjustment happened" (applied == requested) —
+    this keeps every pre-existing row correct with no backfill needed."""
+    execute_query("ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS applied_start_date DATE")
+    execute_query("ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS applied_end_date DATE")
+
+
+def init_portal_password_reset_schema():
+    """Employee Portal 'Forgot Password' OTP flow (Part 8). Stores only a
+    hash of the OTP (sha256 via hash_api_key, same helper the API-key
+    feature already uses to avoid storing a secret in the clear) — never
+    the raw code. A row is single-use (used_at) and time-limited
+    (expires_at); the lookup query in routes/portal.py enforces both."""
+    execute_query("""
+        CREATE TABLE IF NOT EXISTS staff_password_resets (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            staff_id UUID REFERENCES staff(id) NOT NULL,
+            otp_hash VARCHAR(64) NOT NULL,
+            expires_at TIMESTAMP NOT NULL,
+            used_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    execute_query("CREATE INDEX IF NOT EXISTS idx_staff_password_resets_staff "
+                  "ON staff_password_resets(staff_id);")
+
+
+def init_admin_password_schema():
+    """Admin password-based login (Part 9), additive alongside the existing
+    Google OAuth flow. Mirrors staff.password_hash's precedent exactly —
+    NULL until the admin sets one from Account Settings; ADMIN_EMAILS stays
+    the sole authorization gate regardless of which login method is used
+    (see routes/auth.py's login_password route)."""
+    execute_query("ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)")
+
+
+def init_admin_password_reset_schema():
+    """Admin 'Forgot Password' OTP flow (Part 9) — same shape/rationale as
+    init_portal_password_reset_schema, scoped to `users` instead of
+    `staff`."""
+    execute_query("""
+        CREATE TABLE IF NOT EXISTS user_password_resets (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            user_id UUID REFERENCES users(id) NOT NULL,
+            otp_hash VARCHAR(64) NOT NULL,
+            expires_at TIMESTAMP NOT NULL,
+            used_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    execute_query("CREATE INDEX IF NOT EXISTS idx_user_password_resets_user "
+                  "ON user_password_resets(user_id);")
+
+
+def init_remove_half_day_leave_data():
+    """Policy reversal: half-day leave (0.5-day increments) has been removed
+    entirely — leave is whole-day only, going forward, everywhere in the
+    app. Nothing in the app layer writes a fractional leave value anymore
+    (see routes/payroll.py's _compute_pay_figures/_effective_leave_dates),
+    but any row already saved from before this removal could still hold one
+    — this is a one-time, idempotent cleanup of that pre-existing data, run
+    on every startup (each UPDATE's WHERE clause makes it a no-op once the
+    data is clean, same pattern as every other init_* function here).
+
+    Rounding rule used: ROUND UP (CEIL) — a day on which leave was recorded
+    at all counts as one full leave day, never a fraction of one. This
+    favours accurately reflecting that the employee was out that day over
+    minimizing the leave-days count.
+
+    - leave_requests.total_days: in practice this has only ever been a
+      whole business-day count (see routes/portal.py's leave()/
+      routes/payroll.py's leave_request()), so this is defensive — it
+      protects against any row inserted some other way.
+    - payroll_entries.leave_days/payable_days/gross_pay/net_pay: a Monthly
+      row's payable_days/gross_pay/net_pay are safely recomputable here
+      from already-stored total_days/per_day_rate/deductions once
+      leave_days is rounded. An Hourly row's gross_pay instead depends on
+      actual logged attendance hours per date, which isn't safe to
+      re-derive in a plain SQL migration — those are corrected the next
+      time they're viewed instead, by the same self-heal path that already
+      keeps Leave Days in sync with current source data (see
+      routes/payroll.py's _resync_entry_leave, which now also re-saves an
+      entry whenever its stored leave_days isn't a whole number, not only
+      when the leave date set itself has changed).
+    - payroll_entries.leave_dates: each date's `half` flag (display-only,
+      never read for arithmetic even before this removal) is cleared to
+      false so no trace of a half-day mark is left in stored data either."""
+    execute_query("UPDATE leave_requests SET total_days = CEIL(total_days) WHERE total_days <> CEIL(total_days)")
+
+    execute_query("""
+        UPDATE payroll_entries
+        SET payable_days = GREATEST(0, total_days - CEIL(leave_days)),
+            gross_pay = GREATEST(0, total_days - CEIL(leave_days)) * per_day_rate,
+            net_pay = GREATEST(0, total_days - CEIL(leave_days)) * per_day_rate - COALESCE(deductions, 0),
+            leave_days = CEIL(leave_days)
+        WHERE leave_days <> CEIL(leave_days) AND payable_days IS NOT NULL AND per_day_rate IS NOT NULL
+    """)
+    # Hourly rows (payable_days IS NULL): only round the Leave Days figure
+    # itself here — gross/net pay for these is corrected by the app-layer
+    # self-heal on next view, per the docstring above.
+    execute_query("""
+        UPDATE payroll_entries SET leave_days = CEIL(leave_days)
+        WHERE leave_days <> CEIL(leave_days) AND payable_days IS NULL
+    """)
+
+    execute_query("""
+        UPDATE payroll_entries
+        SET leave_dates = (
+            SELECT jsonb_agg(jsonb_build_object('date', elem->>'date', 'half', false))
+            FROM jsonb_array_elements(leave_dates) elem
+        )
+        WHERE leave_dates IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(leave_dates) elem WHERE (elem->>'half')::boolean IS TRUE
+          )
+    """)
 
 
 def seed_permissions_if_needed():

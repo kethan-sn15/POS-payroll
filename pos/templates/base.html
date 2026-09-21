@@ -212,6 +212,18 @@
         color: #5f259f;
     }
 
+    /* Payroll's per-employee Hourly/Monthly pay-mode tag — same small-badge
+       idiom as .status-chip-inactive, shared here so both the Cycle Detail
+       table (_cycle_content.html) and the Pay Calculator modal
+       (calculate_modal.html) use one definition. */
+    .pay-mode-badge {
+        display: inline-flex; align-items: center; padding: .15rem .55rem; border-radius: 999px;
+        font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
+        vertical-align: middle; margin-left: .35rem;
+    }
+    .pay-mode-badge-monthly { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
+    .pay-mode-badge-hourly { background: #fdf2e3; color: #6b4e0f; }
+
     /* Enhanced button styles */
     .btn {
         border-radius: 6px;
@@ -954,6 +966,54 @@
     }
     .card .card-header .card-title { color: var(--sns-ink); font-weight: 600; }
 
+    /* Page-title icon standard — the "icon + bold heading" pattern used at
+       the top of Payroll/Employee Portal pages (Payroll, Employee Accounts,
+       Log In/Out — Attendance, Timesheet, Pay Calendars History, Payroll
+       Expense Details, and the Employee Portal's equivalents). One fixed
+       size, one gap, one alignment value applied directly to the icon
+       itself — this replaces what used to be a duplicated local rule per
+       Payroll page (always the same 23px value, just copy-pasted five
+       times) and the Employee Portal's own DIFFERENT em-relative sizing
+       (.68em of the heading's own font-size — computed against a different
+       base font-size than Payroll's, so the two portals could render this
+       at different actual pixel sizes even though neither looked "wrong" in
+       isolation). vertical-align:middle centers it against the heading
+       text's line box; kept on the icon itself (rather than converting the
+       heading to a flex container) so it stays safe on the one heading
+       that has a SECOND, unrelated inline icon after the text (Attendance's
+       info-tooltip trigger) — flexing the whole heading would have
+       redistributed spacing around that icon too, which is out of scope
+       here. margin-right is this pattern's one standard gap value,
+       replacing each page's own `me-2` utility class. Defined identically
+       in templates/portal/_base.html for the Employee Portal side.
+
+       Bumped 23px -> 28px: remix icon glyphs don't fill their full em box
+       the way bold heading characters do, so 23px next to a ~32px .h2
+       still read as visibly smaller/weaker than the heading's cap-height
+       rather than proportionate to it. 28px reads as matching the
+       heading's visual weight while staying clearly a supporting element,
+       not competing with the bold text for attention. Remix Icon is a
+       single-weight glyph set (no separate stroke-width variants to tune),
+       so there's no extra "line thickness" knob beyond font-size itself —
+       confirmed the glyphs stay crisp (vector icon font, not a raster
+       asset) at this size, no blur/disproportion risk from scaling up. */
+    .page-title-icon { font-size: 28px; color: var(--sns-muted); vertical-align: middle; margin-right: .5rem; }
+
+    /* Smoother modal/popup open-close — applies to every Bootstrap modal in
+       the app (Approve/Reject reason, the Pay Calculator, every confirmation
+       dialog) automatically, since this is the one shared stylesheet every
+       admin page loads; no per-modal markup changes needed. Bootstrap's own
+       .modal.fade already animates opacity + a small translateY over 300ms
+       (via .fade's transition and .modal.show .modal-dialog's transform) —
+       this shortens that to a snappier 180ms and adds a slight scale-in
+       (.96 -> 1) alongside the existing slide, which reads as more
+       "popping into place" than a flat slide alone, without being long
+       enough to feel sluggish (the 150-250ms target range). Identical rule
+       in templates/portal/_base.html for the Employee Portal side. */
+    .modal.fade .modal-dialog { transition: transform .18s ease-out, opacity .18s ease-out; transform: scale(.96) translateY(-20px); opacity: 0; }
+    .modal.show .modal-dialog { transform: scale(1) translateY(0); opacity: 1; }
+    .modal-backdrop.fade { transition: opacity .18s ease-out; }
+
     /* Buttons — refined, no cheap hover jump */
     .btn { border-radius: 11px; font-weight: 600; letter-spacing: .01em; padding: .55rem 1rem;
         transition: background-color .15s ease, color .15s ease, box-shadow .15s ease, opacity .15s ease; }
@@ -984,6 +1044,27 @@
     .mobile-bottomnav a.bn-primary { color: var(--sns-primary) !important; }
     .mobile-bottomnav a.bn-primary i { background: var(--sns-primary); box-shadow: 0 5px 14px rgba(21,122,94,.42); }
 
+    /* Sidebar vs. main-content elevation: the sidebar previously had no
+       background of its own beyond Bootstrap's .bg-body-tertiary utility,
+       which reads as nearly identical to the page's own cream background
+       (--sns-bg) — the two surfaces blended together with only a thin 1px
+       border (.sidebar's own "border border-right") as the sole seam. Given
+       a clean white surface against a warm cream page, same as every card
+       already does (var(--sns-surface) vs. var(--sns-bg), see .card above),
+       plus a directional right-edge shadow — the exact same shadow value
+       already used for this same purpose on the Employee Portal's sidebar
+       (templates/portal/_base.html's .portal-nav), so both portals read
+       identically. Targets both the sidebar's own bg-body-tertiary AND the
+       nested Bootstrap offcanvas (mobile drawer) that also carries it. */
+    .sidebar.bg-body-tertiary,
+    .sidebar .offcanvas-lg.bg-body-tertiary {
+        background: var(--sns-surface) !important;
+    }
+    .sidebar {
+        border-right: 1px solid var(--sns-border) !important;
+        box-shadow: 2px 0 10px rgba(16, 24, 40, .05);
+    }
+
     /* Sidebar accents in brand green */
     .sidebar .nav .nav-link.active,
     .sidebar .nav .nav-link:hover,
@@ -991,6 +1072,42 @@
         background-color: var(--sns-primary-soft) !important;
         color: var(--sns-primary) !important;
         box-shadow: inset 3px 0 0 0 var(--sns-primary) !important;
+    }
+
+    /* Sidebar header & nav polish — more top breathing room above the logo,
+       a clearer gap between the header block and the nav list below it (the
+       header's own border-bottom/box-shadow was already a divider, this
+       just gives it room to read as one), and roomier per-item click
+       targets with consistent spacing between rows. Purely spacing: colors,
+       widths, nav order/icons and the active/hover accent above are
+       untouched. */
+    /* Tightened back from 1.75rem/1.5rem — that earlier pass (aimed at
+       separating the header from the nav list below) overcorrected and
+       left visibly excess dead space directly around the logo itself.
+       The header-to-nav separation still holds via the border-bottom/
+       box-shadow already on .sidebar-header plus the nav list's own
+       padding-top below — that's the real divider, not this padding. */
+    .sidebar .sidebar-header {
+        padding: 1.1rem 1.25rem;
+    }
+
+    .sidebar .sidebar-logo-link {
+        gap: 0.6rem;
+    }
+
+    /* The top-level nav list sits directly after the sticky header in the
+       markup — this is what actually separates "Dashboard" from the header
+       block, since the header's own bottom padding only affects itself. */
+    .sidebar .sidebar-header + ul.nav.flex-column {
+        padding-top: 0.85rem;
+    }
+
+    .sidebar .nav .nav-link {
+        padding: 0.7rem 0.5rem 0.7rem 0.75rem;
+    }
+
+    .sidebar .nav .nav-item {
+        margin-bottom: 0.2rem;
     }
 
     /* Alerts — soft */
@@ -1339,16 +1456,48 @@
                     <!-- User Profile Section - Fixed at bottom left of viewport -->
                     <div class="p-2 border-top" style="background-color: #f0f0f0; position: fixed; bottom: 0; left: 0; width: 220px; z-index: 1000;" id="user-section">
                         <div class="d-flex align-items-center">
-                            {% if session.user_picture %}
-                                <img src="{{ session.user_picture }}" alt="Profile" class="rounded-circle me-2" width="32" height="32" style="object-fit: cover;">
-                            {% else %}
-                                <i class="ri-user-3-line icon" style="font-size: 24px; color: #666;"></i>
-                            {% endif %}
+                            {# Root cause of the broken-image + overlapping-text glitch:
+                               this <img> had no error handling at all, so a stale/
+                               unreachable Google profile picture URL (common — these
+                               URLs regularly expire or get access-restricted) rendered
+                               the browser's native broken-image icon PLUS its `alt`
+                               text ("Profile") spilling out of the tiny 32x32 box,
+                               overlapping the name next to it. Fixed two ways: alt=""
+                               (nothing to render/overlap even while broken) and an
+                               onerror handler that swaps to a proper initials-circle
+                               fallback — same colored-circle-with-initials pattern
+                               already used correctly for Payroll's employee avatars
+                               (see employee_profile.html's .profile-avatar), not a new
+                               style. Both the <img> and its fallback are always in the
+                               DOM; only one is ever visible at a time. #}
+                            <div class="flex-shrink-0 me-2" style="width: 32px; height: 32px;">
+                                {% if session.user_picture %}
+                                <img src="{{ session.user_picture }}" alt="" class="rounded-circle" width="32" height="32"
+                                     style="object-fit: cover; display: block;"
+                                     onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                                {% endif %}
+                                <div class="rounded-circle align-items-center justify-content-center"
+                                     style="width: 32px; height: 32px; background: var(--sns-primary-soft, #e7f3ee); color: var(--sns-primary-dark, #0f5f49); font-weight: 700; font-size: .8rem; display: {{ 'none' if session.user_picture else 'flex' }};">
+                                    {{ (session.user_name or 'U')[0]|upper }}
+                                </div>
+                            </div>
                             <div class="flex-grow-1">
                                 <div class="fw-bold text-dark" style="font-size: 1rem;">
                                     {{ session.user_name or 'User' }}
                                 </div>
+                                {# Same muted-subtext pattern as the Employee Portal sidebar's
+                                   employee ID line (templates/portal/_base.html's
+                                   .portal-nav-brand-id) — sourced from the logged-in user's
+                                   actual role (current_role(), a template global registered
+                                   by security.register_template_helpers), not hardcoded, so
+                                   this scales correctly if other admin-side roles are added. #}
+                                <div class="text-muted" style="font-size: .72rem; font-weight: 500; letter-spacing: .02em;">
+                                    {{ {'admin': 'Admin', 'manager': 'Manager', 'worker': 'Store Manager'}.get(current_role(), current_role()|capitalize) }}
+                                </div>
                             </div>
+                            <a href="{{ url_for('auth.account_settings') }}" class="text-dark text-decoration-none d-flex align-items-center me-2" title="Account Settings">
+                                <i class="ri-settings-3-line icon" style="font-size: 18px; line-height: 1;"></i>
+                            </a>
                             <a href="{{ url_for('auth.logout') }}" class="text-danger text-decoration-none d-flex align-items-center" title="Logout">
                                 <i class="ri-logout-box-line icon" style="font-size: 18px; line-height: 1;"></i>
                             </a>

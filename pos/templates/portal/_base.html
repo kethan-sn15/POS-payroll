@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="auto">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="description" content="Employee Self-Service Portal">
+    <title>{% block title %}My Portal{% endblock %} - Sip & Snack</title>
+
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='img/favicon.png') }}">
+
+    <!-- Same asset set as the admin base.html (templates/base.html) — kept
+         deliberately lean here (no PWA/service-worker boilerplate, no
+         sidebar) since this is a small, standalone portal, not an
+         extension of the admin shell. -->
+    <link href="{{ url_for('static', filename='css/roboto.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/bootstrap.min.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='vendor/remixicon/remixicon.css') }}" rel="stylesheet">
+
+    <style>
+        /* Same design tokens as templates/base.html's PREMIUM THEME block
+           (:root, cream/navy/green) — deliberately duplicated rather than
+           extending base.html, whose sidebar is built entirely from
+           has_perm(...) checks with nothing for the employee role (an
+           employee has an intentionally empty permission set). */
+        :root {
+            --sns-ink: #1d2433;
+            --sns-bg: #f4f3ef;
+            --sns-surface: #ffffff;
+            --sns-primary: #157a5e;
+            --sns-primary-dark: #0f5f49;
+            --sns-primary-soft: #e7f3ee;
+            --sns-border: #e9e7e1;
+            --sns-muted: #6b7280;
+            --bs-primary: #157a5e;
+            --bs-primary-rgb: 21,122,94;
+        }
+        /* Fixed app-shell height (Part 6 fix): body is capped to exactly the
+           viewport height and never itself scrolls — .portal-topbar takes
+           its own natural height (flex-shrink:0) and .portal-shell fills
+           whatever's left. This is what lets .portal-main be the ONLY
+           scrolling region: previously body had no height ceiling at all,
+           so a long page (e.g. My Attendance's history table) just grew
+           the whole document taller and the sidebar/Logout — normal flow
+           siblings with no scroll boundary of their own — scrolled away
+           with everything else instead of staying anchored. Reverted back
+           to plain block/auto-height in the sub-900px media query below,
+           where the sidebar collapses into a horizontal top tab bar anyway
+           and this fixed-shell behavior doesn't apply. */
+        html, body { height: 100%; }
+        body {
+            background: var(--sns-bg); color: var(--sns-ink); font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+            display: flex; flex-direction: column; overflow: hidden;
+        }
+        h1, h2, h3, h4, h5, .h1, .h2, .h3, .h4, .h5 { color: var(--sns-ink); font-weight: 600; letter-spacing: -.01em; }
+        .text-muted { color: var(--sns-muted) !important; }
+        .card { border: 1px solid var(--sns-border); border-radius: 16px; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 6px rgba(16,24,40,.05); background: var(--sns-surface); }
+
+        /* Page-title icon standard — identical rule to templates/base.html's
+           .page-title-icon (see its comment for the full rationale), so the
+           "icon + bold heading" pattern (My Attendance, My Profile, Request
+           Leave) renders at the exact same size/gap/alignment as the admin
+           side, instead of this Portal's previous .68em-of-the-heading
+           sizing (relative to a font-size this layout doesn't even share
+           with Payroll's, so the two could drift to different actual pixel
+           sizes even though each looked fine in isolation). Bumped to 28px
+           to match the admin side's updated size — see that rule's comment
+           for why 23px still read as too small next to a bold heading. */
+        .page-title-icon { font-size: 28px; color: var(--sns-muted); vertical-align: middle; margin-right: .5rem; }
+
+        /* Smoother modal open-close — identical rule to templates/base.html's
+           (see its comment for the full rationale), so any Bootstrap modal
+           used in the Employee Portal (e.g. portal/leave.html's request
+           modal) animates the same short, snappy way as the admin side. */
+        .modal.fade .modal-dialog { transition: transform .18s ease-out, opacity .18s ease-out; transform: scale(.96) translateY(-20px); opacity: 0; }
+        .modal.show .modal-dialog { transform: scale(1) translateY(0); opacity: 1; }
+        .modal-backdrop.fade { transition: opacity .18s ease-out; }
+        .btn-primary { background: var(--sns-primary); border-color: var(--sns-primary); }
+        .btn-primary:hover { background: var(--sns-primary-dark); border-color: var(--sns-primary-dark); }
+        .btn-outline-primary { color: var(--sns-primary); border-color: var(--sns-primary); }
+        .btn-outline-primary:hover { background: var(--sns-primary); border-color: var(--sns-primary); }
+
+        .portal-topbar {
+            background: var(--sns-ink); color: #fff; padding: .85rem 1.25rem;
+            display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: .5rem;
+            flex-shrink: 0;
+        }
+        /* Logo + "Employee Portal" label — same round-logo-mark + brand-text
+           pairing as the main app's sidebar-header/mobile-topbar (base.html),
+           just laid out for the Portal's single dark topbar instead of a
+           sidebar, so it visibly reads as the same product family. */
+        .portal-topbar .brand { display: flex; align-items: center; gap: .6rem; text-decoration: none; color: #fff; min-width: 0; }
+        .portal-logo-mark {
+            width: 34px; height: 34px; border-radius: 50%; background: #fff; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center; overflow: hidden;
+        }
+        .portal-logo-mark img { width: 28px; height: 28px; object-fit: contain; }
+        .portal-brand-text { display: flex; flex-direction: column; gap: .05rem; line-height: 1.1; min-width: 0; }
+        .portal-brand-title { font-weight: 700; font-size: .95rem; white-space: nowrap; }
+        .portal-brand-subtitle {
+            font-size: .66rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
+            color: rgba(255,255,255,.72); white-space: nowrap;
+        }
+        /* The topbar's own name/avatar indicator (.portal-user) was removed
+           — it duplicated the sidebar header's identity block (name + ID),
+           which is now the single source of employee identity display in
+           the Portal. .portal-topbar is left with only the brand mark, so
+           justify-content above was changed from space-between to
+           flex-start (space-between with a single child has no visible
+           effect either way, but flex-start reads correctly now that
+           there's deliberately only one item, not a leftover assuming a
+           second one still exists). */
+        /* No logout control here — the sidebar-pinned one (.portal-logout-link,
+           in .portal-nav-footer below) is the ONLY logout anywhere in the
+           Portal, on every viewport width (see the @media block's footer
+           handling). This topbar previously duplicated it. */
+
+        .portal-breadcrumb { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; font-size: 1.05rem; margin: 0 0 1.1rem; }
+        .portal-breadcrumb-link { color: var(--sns-muted); text-decoration: none; font-weight: 600; }
+        .portal-breadcrumb-link:hover { color: var(--sns-primary-dark); text-decoration: underline; }
+        .portal-breadcrumb-sep { color: var(--sns-muted); opacity: .55; font-size: 1rem; }
+        .portal-breadcrumb-current { color: var(--sns-ink); font-weight: 700; }
+
+        /* Navigation: a left-side vertical sidebar at normal/wide widths,
+           reverting to the original horizontal top bar under 900px (covers
+           both small screens and high browser zoom, which shrinks
+           effective CSS px width the same way a narrow window does). Pure
+           CSS (flexbox direction + one media query) so the switch is
+           instant, with no JS/reload and no markup fork between modes —
+           .portal-shell/.portal-nav/.portal-tab are the same elements in
+           both layouts, just re-flowed.
+
+           Restyled to match the admin sidebar's actual visual language
+           (templates/base.html's .sidebar/.sidebar-header/.nav-link) — a
+           light sidebar-header with the same circular dark logo mark, and
+           the same soft-fill + 3px green left-accent active state
+           (box-shadow: inset 3px 0 0 0 var(--sns-primary), see base.html's
+           "PREMIUM THEME" .sidebar .nav .nav-link.active rule) — NOT a dark
+           sidebar background, since the admin app doesn't actually have
+           one either. */
+        .portal-shell { display: flex; align-items: flex-start; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+        .portal-nav {
+            display: flex; flex-direction: column; flex-shrink: 0;
+            /* var(--sns-surface) (white), NOT var(--sns-bg) — the sidebar
+               was previously set to the exact same cream token as the page
+               background it sits beside, which is what made the two blend
+               together with only the 1px border-right as a seam. White
+               against the page's warm cream is the same elevation
+               principle every card already uses (--sns-surface vs --sns-bg)
+               applied here for the very first time — see templates/
+               base.html's matching admin-sidebar fix for the identical
+               treatment (same box-shadow value) on the other portal. */
+            width: 15rem; background: var(--sns-surface); border-right: 1px solid var(--sns-border);
+            /* Fills the shell's full (viewport-capped) height exactly —
+               replaces the old min-height:calc(100vh - 3.6rem) floor, which
+               only set a MINIMUM and let the sidebar's actual box still
+               scroll away once .portal-main's content pushed the page
+               taller than one viewport. overflow-y:auto is a safety net
+               only (header+items+footer already fit within one viewport
+               height in practice) — the sidebar itself never needs to
+               scroll, it just needs to never travel with the page. */
+            height: 100%; overflow-y: auto;
+            /* Subtle elevation so the sidebar reads as its own panel rather
+               than a flat column abutting the cream content area. */
+            box-shadow: 2px 0 10px rgba(16, 24, 40, .05);
+            position: relative; z-index: 2;
+        }
+        /* Padding/gap values here deliberately match templates/base.html's
+           .sidebar-header/.sidebar-logo-link/.nav-link/.nav-item polish
+           exactly, so this sidebar and the admin one stay visually
+           identical in spacing, not just in color/accent. */
+        .portal-nav-header {
+            display: flex; align-items: center; gap: .75rem; padding: 1.75rem 1.25rem 1.5rem;
+            background: #f3f4f6; border-bottom: 1px solid rgba(148, 163, 184, 0.4);
+            box-shadow: inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+            position: sticky; top: 0; z-index: 3;
+        }
+        .portal-nav-logo-mark {
+            width: 44px; height: 44px; border-radius: 50%; background: #1f2937; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center; overflow: hidden;
+            box-shadow: 0 10px 20px rgba(15, 23, 42, 0.3), 0 2px 6px rgba(15, 23, 42, 0.15);
+        }
+        .portal-nav-logo-mark img { width: 36px; height: 36px; object-fit: contain; }
+        /* Identity block: employee's own name (not "Sip & Snack") + employee
+           ID as muted subtext — see templates/portal/_base.html's
+           portal_identity (routes/portal.py's inject_portal_identity),
+           sourced from session['staff_id'] only, never hardcoded. The
+           "EMPLOYEE PORTAL" badge that used to sit here has been removed
+           (policy reversal — name+ID is now the only Portal-vs-Admin visual
+           signal in this header); .portal-nav-header's align-items:center
+           still centers the logo against this two-line text block. */
+        .portal-nav-brand { display: flex; flex-direction: column; justify-content: center; gap: .2rem; min-width: 0; }
+        .portal-nav-brand-title {
+            font-weight: 700; font-size: .95rem; color: #111827; line-height: 1.2;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .portal-nav-brand-id {
+            font-size: .72rem; color: var(--sns-muted); font-weight: 500; line-height: 1.2;
+            letter-spacing: .02em;
+        }
+        .portal-nav-items { display: flex; flex-direction: column; gap: .2rem; padding: .85rem .7rem; flex: 1 1 auto; }
+        .portal-tab {
+            display: flex; align-items: center; gap: .7rem; padding: .7rem .9rem; border-radius: 10px;
+            font-weight: 600; font-size: .92rem; color: var(--sns-muted); text-decoration: none; border: 1px solid transparent;
+            transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
+        }
+        .portal-tab:hover { color: var(--sns-ink); background: rgba(16,24,40,.03); }
+        .portal-tab.active {
+            color: var(--sns-primary-dark); background: var(--sns-primary-soft); border-color: var(--sns-primary-soft);
+            box-shadow: inset 3px 0 0 0 var(--sns-primary);
+        }
+
+        /* Logout — pinned to the sidebar's bottom (portal-nav is a column
+           flex container; portal-nav-items above takes flex:1, so this
+           footer naturally sits at the end), separated by its own divider
+           and given a muted red treatment so it never reads as just another
+           nav destination. */
+        .portal-nav-footer { border-top: 1px solid var(--sns-border); padding: .7rem; flex-shrink: 0; }
+        .portal-logout-link {
+            display: flex; align-items: center; gap: .7rem; padding: .7rem .9rem; border-radius: 10px;
+            font-weight: 600; font-size: .92rem; color: var(--sns-muted); text-decoration: none;
+            transition: background-color .15s ease, color .15s ease;
+        }
+        .portal-logout-link:hover { color: #b42318; background: #fde8e8; }
+
+        /* The one scrolling region in the Portal (Part 6) — height:100%
+           caps it to .portal-shell's own (viewport-capped) height, and
+           overflow-y:auto is what actually makes IT scroll instead of the
+           whole page, so .portal-nav (sibling, same shell) never moves. */
+        .portal-main { flex: 1 1 0; min-width: 0; height: 100%; overflow-y: auto; }
+        .portal-content { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+
+        /* Narrow-viewport / high-zoom fallback: back to a horizontal top
+           bar — full-width, roomier per-tab padding, tabs left-aligned
+           (not centered/justified), same as this Portal's previous layout.
+           The sidebar-header collapses out entirely here — the dark
+           .portal-topbar above already carries the same branding at this
+           width, so repeating it would just add extra height. The footer
+           (sidebar-pinned Logout) stays visible and wraps to its own row
+           below the tabs — it's the ONLY logout control anywhere in the
+           Portal now (the topbar's own logout button was removed), so it
+           has to stay reachable at every viewport width, not just wide
+           ones. */
+        @media (max-width: 900px) {
+            /* Below this width the sidebar collapses into a horizontal top
+               tab bar (not a persistent side panel), so the fixed-shell/
+               independent-scroll behavior above doesn't apply here — revert
+               to the simple "whole page scrolls together" flow this layout
+               always had, so the tab bar scrolls off with the rest of the
+               page exactly like a normal top nav would. */
+            html, body { height: auto; }
+            body { display: block; overflow: visible; }
+            .portal-shell { display: block; flex: none; min-height: 0; overflow: visible; }
+            .portal-nav {
+                flex-direction: row; flex-wrap: wrap; width: auto; height: auto; overflow: visible; border-right: none;
+                box-shadow: 0 2px 10px rgba(16, 24, 40, .05);
+            }
+            .portal-nav-header { display: none; }
+            .portal-nav-footer { width: 100%; border-top: 1px solid var(--sns-border); }
+            .portal-nav-items {
+                flex-direction: row; flex-wrap: wrap; gap: .25rem; padding: 0 1.25rem;
+                border-bottom: 1px solid var(--sns-border); width: 100%;
+            }
+            .portal-tab { border-radius: 10px 10px 0 0; padding: .9rem 1.75rem; box-shadow: none !important; }
+            .portal-tab.active { border-color: var(--sns-border); border-bottom-color: var(--sns-surface); }
+            .portal-main { width: 100%; height: auto; overflow: visible; }
+        }
+    </style>
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+    {# Always derived from the live staff-table lookup (portal_identity, from
+       routes/portal.py's inject_portal_identity() context processor — a
+       fresh query every request) rather than session['user_name'], which is
+       just a snapshot string cached at login time and goes stale the moment
+       the staff record's name changes or a prior session's value lingers.
+       This is the SAME source the sidebar header already used — the topbar
+       used to read only the stale session value, which is what caused the
+       two to show different names. Falls back to the session value only
+       when there's no staff_id in session at all (shouldn't happen on any
+       real portal page, but keeps this safe on an edge-case render). #}
+    {% set portal_display_name = (portal_identity.first_name ~ ' ' ~ portal_identity.last_name) if portal_identity else (session.get('user_name') or session.get('user_id') or 'Employee') %}
+    <div class="portal-topbar">
+        <a href="{{ url_for('portal.home') }}" class="brand">
+            <span class="portal-logo-mark">
+                <img src="{{ url_for('static', filename='img/sn15-logo-transparent.png') }}" alt="Sip & Snack logo">
+            </span>
+            <span class="portal-brand-text">
+                <span class="portal-brand-title">Sip &amp; Snack</span>
+                <span class="portal-brand-subtitle">Employee Portal</span>
+            </span>
+        </a>
+    </div>
+    <div class="portal-shell">
+        <nav class="portal-nav">
+            <div class="portal-nav-header">
+                <span class="portal-nav-logo-mark">
+                    <img src="{{ url_for('static', filename='img/sn15-logo-transparent.png') }}" alt="Sip & Snack logo">
+                </span>
+                <span class="portal-nav-brand">
+                    <span class="portal-nav-brand-title">{{ portal_display_name }}</span>
+                    {% if portal_identity and portal_identity.employee_id %}
+                    <span class="portal-nav-brand-id">{{ portal_identity.employee_id }}</span>
+                    {% endif %}
+                </span>
+            </div>
+            <div class="portal-nav-items">
+                <a class="portal-tab {{ 'active' if request.endpoint == 'portal.home' else '' }}" href="{{ url_for('portal.home') }}">
+                    <i class="ri-home-4-line icon"></i>Home
+                </a>
+                <a class="portal-tab {{ 'active' if request.endpoint == 'portal.attendance' else '' }}" href="{{ url_for('portal.attendance') }}">
+                    <i class="ri-time-line icon"></i>My Attendance
+                </a>
+                <a class="portal-tab {{ 'active' if request.endpoint == 'portal.profile' else '' }}" href="{{ url_for('portal.profile') }}">
+                    <i class="ri-user-line icon"></i>My Profile
+                </a>
+                <a class="portal-tab {{ 'active' if request.endpoint == 'portal.leave' else '' }}" href="{{ url_for('portal.leave') }}">
+                    <i class="ri-calendar-event-line icon"></i>Request Leave
+                </a>
+            </div>
+            <div class="portal-nav-footer">
+                <a class="portal-logout-link" href="{{ url_for('portal.logout') }}">
+                    <i class="ri-logout-box-r-line icon"></i>Logout
+                </a>
+            </div>
+        </nav>
+        <main class="portal-main portal-content">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ 'danger' if category == 'error' else category }} alert-dismissible fade show" role="alert">
+                            {{ message }}
+                            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                        </div>
+                    {% endfor %}
+                {% endif %}
+            {% endwith %}
+            {% include 'portal/_breadcrumb.html' %}
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/bootstrap.bundle.min.js') }}"></script>
+    {% block extra_js %}{% endblock %}
+</body>
+</html>

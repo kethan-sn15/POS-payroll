@@ -12,10 +12,17 @@
    which has been removed along with the original green/navy gradient. */
 .profile-header {
     background: var(--sns-surface); border: 1px solid var(--sns-border);
-    border-radius: 18px; padding: 1.75rem; color: var(--sns-ink); margin-bottom: 1rem;
+    border-radius: 18px; padding: 1.75rem; color: var(--sns-ink); margin-bottom: .5rem;
     display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap;
     box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 6px rgba(16,24,40,.05);
 }
+/* The card's own padding (1.75rem, needed for the avatar/name row) already
+   provides generous separation from its border — a full 1rem margin on top
+   of that (the old value) stacked with the info banner's own alert padding
+   to read as an oversized gap below the card. .5rem here matches the
+   standard card-to-notice gap used elsewhere (see timesheet.html's plain
+   .card.mb-3 immediately followed by its own alert-light banner) once this
+   card's extra padding is accounted for. */
 .profile-avatar {
     width: 4.75rem; height: 4.75rem; border-radius: 50%; background: var(--sns-primary-soft);
     display: flex; align-items: center; justify-content: center;
@@ -75,12 +82,51 @@
 .leave-dates-details[open] summary::before { transform: rotate(90deg); }
 .leave-dates-chip-list { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; }
 .leave-date-chip-sm { display: inline-flex; align-items: center; padding: .15rem .5rem; border-radius: 999px; font-size: .7rem; background: var(--sns-primary-soft); color: var(--sns-primary-dark); font-weight: 600; }
-.leave-date-chip-sm.half { background: #fdf2e3; color: #6b4e0f; }
 
 .pay-view-toggle { display: inline-flex; border: 1px solid var(--sns-border); border-radius: 10px; overflow: hidden; }
 .pay-view-toggle button { border: none; background: var(--sns-surface); color: var(--sns-muted); font-size: .78rem; font-weight: 700; padding: .3rem .7rem; cursor: pointer; }
 .pay-view-toggle button.active { background: var(--sns-primary); color: #fff; }
 .pay-view-toggle button + button { border-left: 1px solid var(--sns-border); }
+
+/* Pay Mode toggle — a single cohesive sliding switch (not two separate
+   buttons): one pill-shaped track holding both labels, with a colored
+   thumb that slides beneath whichever one is active. The thumb is a
+   plain positioned element sized to exactly half the track and animated
+   via `transform` (not `left`, which would fight the track's own
+   padding/border math) so it's a smooth GPU-friendly slide rather than a
+   layout-triggering reflow. Full-width, matching .pay-view-toggle's
+   shape/weight language but sized for a binary Monthly/Hourly setting
+   rather than a 3-way view switcher. */
+.pay-mode-toggle {
+    position: relative; display: flex; border: 1px solid var(--sns-border); border-radius: 10px;
+    background: var(--sns-surface); padding: .2rem; overflow: hidden;
+}
+.pay-mode-toggle-thumb {
+    position: absolute; top: .2rem; left: .2rem; bottom: .2rem; width: calc(50% - .2rem);
+    background: var(--sns-primary); border-radius: 7px;
+    transition: transform .2s cubic-bezier(0.25, 0.8, 0.25, 1);
+    transform: translateX(0);
+}
+.pay-mode-toggle[data-mode="hourly"] .pay-mode-toggle-thumb { transform: translateX(100%); }
+.pay-mode-toggle-btn {
+    position: relative; z-index: 1; flex: 1 1 0; border: none; background: transparent;
+    color: var(--sns-muted); font-size: .85rem; font-weight: 700; padding: .45rem .7rem;
+    cursor: pointer; border-radius: 7px; transition: color .2s ease;
+}
+.pay-mode-toggle-btn.active { color: #fff; }
+/* Dependent-field collapse (Hourly Rate shown only in Hourly mode, Salary's
+   edit input shown only in Monthly mode) — animated via max-height/opacity
+   instead of display:none so switching the toggle never snaps the layout,
+   it eases open/closed like the rest of this batch's transition work. A
+   generous max-height (well above either field's real height) is what
+   lets the transition actually run — animating TO/FROM `auto` isn't
+   possible in CSS, and a tight max-height would clip a field with a
+   visible error message under it. */
+.pay-field-collapse {
+    max-height: 6.5rem; opacity: 1; overflow: hidden;
+    transition: max-height .2s cubic-bezier(0.25, 0.8, 0.25, 1), opacity .15s ease, margin-top .2s ease;
+}
+.pay-field-collapse.collapsed { max-height: 0; opacity: 0; margin-top: 0 !important; }
 /* 30/31-day basis — a smaller, visually blended second toggle, same shape
    language as the main one but scaled down so it reads as "part of" the
    salary view control rather than a disconnected extra widget. */
@@ -106,9 +152,7 @@
 .detail-value-row .detail-value { flex: 1; min-width: 0; }
 
 .field-error { color: #b42318; font-size: .78rem; margin-top: .3rem; min-height: 1em; }
-/* Soft/non-blocking — same amber tone already used for the half-day leave
-   badge elsewhere in Payroll (calculate_modal.html's .leave-chip-half), so
-   "warning, not error" reads consistently across the module. */
+/* Soft/non-blocking amber tone — reads as "warning, not error". */
 .field-warning { color: #6b4e0f; font-size: .78rem; margin-top: .2rem; }
 .field-warning:empty { display: none; }
 .edit-only { display: none; }
@@ -131,12 +175,20 @@
 {% block content %}
 <div class="pt-3 pb-2">
     {% include 'payroll/_breadcrumb.html' %}
-    <div class="d-flex justify-content-end align-items-center mb-3">
+    <div class="d-flex justify-content-end align-items-center gap-2 mb-3">
         {# Carries this profile's own chain forward (origin=profile) so the
            Timesheet page's own breadcrumb reflects how THIS profile was
            reached, instead of always assuming Attendance. #}
         <a href="{{ url_for('payroll.attendance_timesheet', staff_id=staff.id, ts_origin='profile', from_cycle=from_cycle or None, cycle_chain_origin=origin or None, cycle_origin=cycle_origin or None, hist_year=hist_year or None, hist_location=hist_location or None, location=carry_location or None) }}" class="btn btn-outline-secondary btn-sm">
             <i class="ri-calendar-check-line icon me-1"></i>Timesheet
+        </a>
+        {# This employee's own leave requests — every status, who
+           approved/rejected each one and when (routes/payroll.py's
+           leave_history()) — same dedicated-page pattern as Timesheet
+           above, rather than duplicating that page's stats/balances/table
+           inline here. #}
+        <a href="{{ url_for('payroll.leave_history', staff_id=staff.id) }}" class="btn btn-outline-secondary btn-sm">
+            <i class="ri-calendar-event-line icon me-1"></i>Leave History
         </a>
     </div>
 
@@ -173,9 +225,16 @@
         </div>
     </div>
 
-    <div class="alert alert-light border small text-muted d-flex align-items-center gap-2 mb-3">
-        <i class="ri-information-line icon"></i>
-        Contact, Bank, and Salary edited here are Payroll's own corrected view — they never change the Staff record. Hire Date, Department, Role, and Location are still managed in Staff.
+    {# Same markup/classes as timesheet.html's identical info banner
+       (icon + me-1, no flex/gap wrapper) — that plain inline pattern is
+       what every other "tracking-only, here's what this means" notice in
+       Payroll already uses; the flex + align-items-center version this
+       replaced vertically centered the icon against the WHOLE (often
+       two-line) paragraph instead of its first line, which is what made it
+       look misaligned. #}
+    <div class="alert alert-light border small text-muted mb-3">
+        <i class="ri-information-line icon me-1"></i>
+        Contact, Bank, Salary, and Pay Mode edited here are Payroll's own corrected view — they never change the Staff record. Bank Account Number and IFSC Code are required here. Hire Date, Department, Role, and Location are still managed in Staff.
     </div>
     <div id="editProfileFeedback" class="mb-3"></div>
 
@@ -265,7 +324,7 @@
         <div class="row g-3">
             <div class="col-12 col-md-4">
                 <div class="detail-card payroll-accent-card payroll-accent-bank">
-                    <div class="detail-label">Bank Account Number</div>
+                    <div class="detail-label">Bank Account Number <span class="text-danger">*</span></div>
                     <div class="detail-value-row view-only">
                         <div class="detail-value {{ 'muted' if not staff.bank_account_number else '' }}">{{ staff.bank_account_number or 'Not on file' }}</div>
                         {% if staff.bank_account_number %}
@@ -280,7 +339,7 @@
             </div>
             <div class="col-12 col-md-4">
                 <div class="detail-card payroll-accent-card payroll-accent-bank">
-                    <div class="detail-label">IFSC Code</div>
+                    <div class="detail-label">IFSC Code <span class="text-danger">*</span></div>
                     <div class="detail-value-row view-only">
                         <div class="detail-value {{ 'muted' if not staff.ifsc_code else '' }}">{{ staff.ifsc_code or 'Not on file' }}</div>
                         {% if staff.ifsc_code %}
@@ -295,7 +354,7 @@
             </div>
             <div class="col-12 col-md-4">
                 <div class="detail-card payroll-accent-card payroll-accent-bank">
-                    <div class="detail-label">Bank Name</div>
+                    <div class="detail-label">Bank Name <span class="text-danger">*</span></div>
                     <div class="detail-value view-only {{ 'muted' if not staff.bank_name else '' }}">{{ staff.bank_name or 'Not on file' }}</div>
                     <input type="text" class="form-control edit-only" id="edit_bank_name" value="{{ staff.bank_name or '' }}">
                     <div class="field-error edit-only" id="err_bank_name"></div>
@@ -308,7 +367,31 @@
     <div class="detail-group">
         <div class="section-subheading">Pay</div>
         <div class="row g-3">
-            <div class="col-12 col-md-6">
+            <div class="col-12 col-md-4">
+                <div class="detail-card payroll-accent-card payroll-accent-pay">
+                    <div class="detail-label">Pay Mode</div>
+                    <div class="view-only">
+                        <div class="detail-value mt-1" id="payModeValue">{{ 'Hourly' if staff.pay_mode == 'hourly' else 'Monthly' }}</div>
+                        <div class="small text-muted" id="payModeNote">
+                            {{ 'Pay is calculated using Hourly Rate — Salary is not used while this employee is in Hourly mode.' if staff.pay_mode == 'hourly' else 'Pay is calculated using Salary — Hourly Rate is not used while this employee is in Monthly mode.' }}
+                        </div>
+                    </div>
+                    <div class="edit-only">
+                        <div class="pay-mode-toggle" id="payModeEditToggle" data-mode="{{ staff.pay_mode or 'monthly' }}" role="group" aria-label="Pay Mode">
+                            <span class="pay-mode-toggle-thumb" aria-hidden="true"></span>
+                            <button type="button" class="pay-mode-toggle-btn {{ '' if staff.pay_mode == 'hourly' else 'active' }}" data-mode="monthly">Monthly</button>
+                            <button type="button" class="pay-mode-toggle-btn {{ 'active' if staff.pay_mode == 'hourly' else '' }}" data-mode="hourly">Hourly</button>
+                        </div>
+                        <input type="hidden" id="edit_pay_mode" value="{{ staff.pay_mode or 'monthly' }}">
+                        <div class="pay-field-collapse mt-2 {{ '' if staff.pay_mode == 'hourly' else 'collapsed' }}" id="hourlyRateWrap">
+                            <div class="detail-label">Hourly Rate (₹/hr)</div>
+                            <input type="number" min="0.01" step="0.01" class="form-control" id="edit_hourly_rate" value="{{ staff.hourly_rate or '' }}">
+                            <div class="field-error" id="err_hourly_rate"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-12 col-md-4">
                 <div class="detail-card payroll-accent-card payroll-accent-pay">
                     <div class="d-flex justify-content-between align-items-start view-only">
                         <div class="detail-label mb-0">Actual Salary</div>
@@ -329,12 +412,17 @@
                             </div>
                         </div>
                     </div>
-                    <div class="detail-label edit-only">Actual Salary</div>
-                    <input type="number" min="0.01" step="0.01" class="form-control edit-only" id="edit_salary" value="{{ staff.effective_salary or '' }}">
-                    <div class="field-error edit-only" id="err_salary"></div>
+                    <div class="edit-only pay-field-collapse {{ '' if staff.pay_mode != 'hourly' else 'collapsed' }}" id="salaryEditWrap">
+                        <div class="detail-label">Actual Salary</div>
+                        <input type="number" min="0.01" step="0.01" class="form-control" id="edit_salary" value="{{ staff.effective_salary or '' }}">
+                        <div class="field-error" id="err_salary"></div>
+                    </div>
+                    <div class="small text-muted edit-only pay-field-collapse {{ '' if staff.pay_mode == 'hourly' else 'collapsed' }}" id="salaryHourlyNote">
+                        Not used while this employee is in Hourly mode — the stored value is kept, just not what pay is calculated from.
+                    </div>
                 </div>
             </div>
-            <div class="col-12 col-md-6">
+            <div class="col-12 col-md-4">
                 <div class="detail-card payroll-accent-card payroll-accent-pay">
                     <div class="detail-label">Standard Hours/Day</div>
                     <div class="detail-value" id="effectiveHoursValue">{{ staff.effective_standard_hours|hrs_min }}/day</div>
@@ -444,19 +532,19 @@
                             <td>{{ h.start_date.strftime('%b %d') }} – {{ h.end_date.strftime('%b %d, %Y') }}</td>
                             <td class="col-num">{{ h.total_days }}</td>
                             <td class="leaves-cell">
-                                {{ '%.1f'|format(h.leave_days) if h.leave_days is not none else '0.0' }}
+                                {{ '%.0f'|format(h.leave_days) if h.leave_days is not none else '0' }}
                                 {% if h.leave_dates %}
                                 <details class="leave-dates-details">
                                     <summary>{{ h.leave_dates|length }} date{{ 's' if h.leave_dates|length != 1 else '' }}</summary>
                                     <div class="leave-dates-chip-list">
                                         {% for ld in h.leave_dates|sort(attribute='date') %}
-                                        <span class="leave-date-chip-sm{{ ' half' if ld.half else '' }}">{{ ld.date|date_short }}{{ ' (half)' if ld.half else '' }}</span>
+                                        <span class="leave-date-chip-sm">{{ ld.date|date_short }}</span>
                                         {% endfor %}
                                     </div>
                                 </details>
                                 {% endif %}
                             </td>
-                            <td class="col-num">{{ '%.1f'|format(h.payable_days) if h.payable_days is not none else '—' }}</td>
+                            <td class="col-num">{{ '%.0f'|format(h.payable_days) if h.payable_days is not none else '—' }}</td>
                             <td class="col-num text-muted">{{ h.total_working_hours|hrs_min if h.total_working_hours is not none else '—' }}</td>
                             <td class="col-num">₹{{ '{:,.2f}'.format(h.gross_pay|float) }}</td>
                             <td class="col-num fw-bold text-success">₹{{ '{:,.2f}'.format(h.net_pay|float) }}</td>
@@ -557,7 +645,7 @@ function fallbackCopy(value) {
     var cancelBtn = document.getElementById('cancelProfileBtn');
     var feedback = document.getElementById('editProfileFeedback');
 
-    var fieldIds = ['email', 'phone', 'bank_account_number', 'ifsc_code', 'bank_name', 'salary'];
+    var fieldIds = ['email', 'phone', 'bank_account_number', 'ifsc_code', 'bank_name', 'salary', 'pay_mode', 'hourly_rate'];
 
     function fieldEl(name) { return document.getElementById('edit_' + name); }
     function errEl(name) { return document.getElementById('err_' + name); }
@@ -569,6 +657,34 @@ function fallbackCopy(value) {
         return values;
     }
     var originals = snapshot();
+
+    // Pay Mode sliding toggle: syncs the hidden edit_pay_mode field (which
+    // is what fieldIds/snapshot/Save/Cancel above already treat like any
+    // other field), the thumb's slide position + each label's active
+    // state, and which of Hourly Rate / Actual Salary's edit input is
+    // expanded — both animate open/closed via .pay-field-collapse rather
+    // than snapping with display:none. Salary's stored value is always
+    // kept either way (hiding it in Hourly mode is a display choice only,
+    // it just isn't what pay is calculated from there) — the input stays
+    // in the DOM, unchanged, so Save/Cancel still read/restore it exactly
+    // like every other field.
+    var payModeToggle = document.getElementById('payModeEditToggle');
+    var hourlyRateWrap = document.getElementById('hourlyRateWrap');
+    var salaryEditWrap = document.getElementById('salaryEditWrap');
+    var salaryHourlyNote = document.getElementById('salaryHourlyNote');
+    function applyPayModeUI(mode) {
+        fieldEl('pay_mode').value = mode;
+        payModeToggle.dataset.mode = mode;
+        payModeToggle.querySelectorAll('.pay-mode-toggle-btn').forEach(function (b) {
+            b.classList.toggle('active', b.dataset.mode === mode);
+        });
+        hourlyRateWrap.classList.toggle('collapsed', mode !== 'hourly');
+        salaryEditWrap.classList.toggle('collapsed', mode === 'hourly');
+        salaryHourlyNote.classList.toggle('collapsed', mode !== 'hourly');
+    }
+    payModeToggle.querySelectorAll('.pay-mode-toggle-btn').forEach(function (b) {
+        b.addEventListener('click', function () { applyPayModeUI(b.dataset.mode); });
+    });
 
     function clearErrors() {
         fieldIds.forEach(function (name) {
@@ -599,6 +715,7 @@ function fallbackCopy(value) {
 
     cancelBtn.addEventListener('click', function () {
         fieldIds.forEach(function (name) { fieldEl(name).value = originals[name]; });
+        applyPayModeUI(originals.pay_mode);
         clearErrors();
         feedback.innerHTML = '';
         exitEditMode();
@@ -677,17 +794,19 @@ function fallbackCopy(value) {
         return null;
     }
 
-    // Bank Account Number: digits only — same type/paste-time blocking
-    // pattern as Phone above. Length is deliberately unrestricted (account
-    // number length varies by bank); the server enforces the same
-    // digits-only rule (never trust client-side validation alone).
+    // Bank Account Number: digits only, 9-18 characters — the standard
+    // tolerant range for Indian bank accounts. Non-digit characters are
+    // blocked as typed (not just on blur/submit); the server enforces the
+    // same rule independently (never trust client-side validation alone).
     var bankAccountInput = fieldEl('bank_account_number');
+    bankAccountInput.setAttribute('inputmode', 'numeric');
+    bankAccountInput.setAttribute('maxlength', '18');
     bankAccountInput.addEventListener('keypress', function (e) {
         var ch = e.key;
         if (ch.length === 1 && !/[0-9]/.test(ch)) e.preventDefault();
     });
     bankAccountInput.addEventListener('input', function () {
-        var cleaned = bankAccountInput.value.replace(/[^0-9]/g, '');
+        var cleaned = bankAccountInput.value.replace(/[^0-9]/g, '').slice(0, 18);
         if (cleaned !== bankAccountInput.value) bankAccountInput.value = cleaned;
     });
 
@@ -715,12 +834,30 @@ function fallbackCopy(value) {
         var phoneErr = validatePhone();
         if (phoneErr) errs.phone = phoneErr;
         var bankAccountVal = bankAccountInput.value;
-        if (bankAccountVal && !/^[0-9]+$/.test(bankAccountVal)) {
-            errs.bank_account_number = 'Bank account number can only contain numbers.';
+        if (!bankAccountVal) {
+            errs.bank_account_number = 'Bank Account Number is required.';
+        } else if (!/^[0-9]{9,18}$/.test(bankAccountVal)) {
+            errs.bank_account_number = 'Bank account number must be 9-18 digits, numbers only.';
+        }
+        var ifscVal = fieldEl('ifsc_code').value;
+        if (!ifscVal) {
+            errs.ifsc_code = 'IFSC Code is required.';
+        } else if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscVal)) {
+            errs.ifsc_code = 'IFSC Code must be in a valid format (e.g. SBIN0005814).';
         }
         var bankNameVal = bankNameInput.value;
-        if (bankNameVal && !/^[A-Za-z ]+$/.test(bankNameVal)) {
+        if (!bankNameVal.trim()) {
+            errs.bank_name = 'Bank Name is required.';
+        } else if (!/^[A-Za-z ]+$/.test(bankNameVal)) {
             errs.bank_name = 'Bank name can only contain letters.';
+        }
+        if (fieldEl('pay_mode').value === 'hourly') {
+            var hourlyRateVal = fieldEl('hourly_rate').value;
+            if (!hourlyRateVal) {
+                errs.hourly_rate = 'Hourly Rate is required for an Hourly pay mode employee.';
+            } else if (parseFloat(hourlyRateVal) <= 0) {
+                errs.hourly_rate = 'Hourly Rate must be a positive number.';
+            }
         }
         return errs;
     }
@@ -797,6 +934,14 @@ function fallbackCopy(value) {
                 bankNameEl.classList.toggle('muted', !s.bank_name);
 
                 if (window.updatePayViewSalary) window.updatePayViewSalary(s.effective_salary);
+
+                var isHourly = s.pay_mode === 'hourly';
+                document.getElementById('payModeValue').textContent = isHourly ? 'Hourly' : 'Monthly';
+                document.getElementById('payModeNote').textContent = isHourly
+                    ? 'Pay is calculated using Hourly Rate — Salary is not used while this employee is in Hourly mode.'
+                    : 'Pay is calculated using Salary — Hourly Rate is not used while this employee is in Monthly mode.';
+                applyPayModeUI(s.pay_mode || 'monthly');
+                fieldEl('hourly_rate').value = (s.hourly_rate !== null && s.hourly_rate !== undefined) ? s.hourly_rate : '';
 
                 // Re-sync the EDIT inputs themselves (not just the view-only
                 // text above) from what the server just confirmed is

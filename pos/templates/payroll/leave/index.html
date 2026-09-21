@@ -2,8 +2,50 @@
 
 {% block title %}Leave Management{% endblock %}
 
+{% block extra_head %}
+<style>
+/* Top-of-page breathing room above the breadcrumb — explicit, dedicated
+   rule (not just the Bootstrap .pt-3 utility class) so there is no
+   ambiguity about whether it's actually taking effect: 32px (2rem),
+   clearly larger than a marginal tweak, matching the generous spacing
+   scale already used elsewhere (e.g. the sidebar header's own 1.75rem
+   padding, templates/base.html's .sidebar-header). Scoped to this page's
+   own top-level container (#leaveManagementPage below), not the shared
+   <main>/.container-fluid pattern itself, so no other page's spacing is
+   affected by this rule. */
+#leaveManagementPage { padding-top: 2rem !important; }
+
+.status-badge-pending { background: #fde8e8; color: #b42318; font-weight: 700; }
+/* .stats-card-danger is used by the "Used Days" card below but was never
+   actually defined anywhere in the app (base.html only defines -info/
+   -warning/-success/-primary/-cash/-phonepe) — its left-edge accent strip
+   was silently falling back to black instead of a color. Matches the
+   app's existing pending/danger red (see status-badge-pending above and
+   payroll/index.html's .cycle-banner-pill.pending). */
+.stats-card-danger { color: #b42318; }
+/* Same "label above its own control, all groups on one flex row" filter
+   pattern as Pay Calendars History's Year/Location filters (see
+   templates/payroll/history.html's identical rules) — reused here for the
+   All Leave Requests filter bar so both history-style pages look/behave
+   the same way. */
+.history-filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1.5rem; }
+.history-filter-group { display: flex; flex-direction: column; min-width: 0; }
+.history-filter-divider { width: 1px; align-self: stretch; background: var(--sns-border); }
+</style>
+{% endblock %}
+
 {% block content %}
-<div class="container-fluid">
+<div class="container-fluid" id="leaveManagementPage">
+    {# Second attempt at this fix — the first only added the `pt-3` utility
+       class (1rem/16px). That class IS present and IS applying (verified:
+       Bootstrap compiles .pt-3 as `padding-top:1rem!important`, and no
+       competing rule targets .container-fluid anywhere in this project's
+       CSS), but 16px next to a sidebar whose own header padding is 1.75rem
+       clearly read as "basically nothing" rather than real breathing room
+       — a case of the right element but too small a value, not a
+       margin-collapse/wrong-target bug. Replaced with an explicit,
+       !important, page-scoped rule (#leaveManagementPage above) at 2rem
+       (32px) so the difference is unmistakable. #}
     {% include 'payroll/_breadcrumb.html' %}
     <!-- Page Header -->
     <div class="row mb-4">
@@ -14,10 +56,11 @@
                     <p class="text-muted">Manage employee leave requests, balances, and approvals</p>
                 </div>
                 <div class="d-flex gap-2">
-                    <a href="{{ url_for('payroll.leave_request') }}" class="btn btn-primary">
-                        <i class="ri-add-line icon me-2"></i>
-                        Request Leave
-                    </a>
+                    {# "Request Leave" removed from this admin page — admin
+                       reviews/approves employee-submitted requests here,
+                       they don't submit new ones through this view (that's
+                       the Employee Portal's own Request Leave page,
+                       templates/portal/leave.html, unchanged). #}
                     <div class="dropdown">
                         <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
                             <i class="ri-settings-3-line icon me-2"></i>
@@ -29,8 +72,17 @@
                             <li><a class="dropdown-item" href="#" onclick="manageHolidays()">
                                 <i class="ri-calendar-event-line icon me-2"></i>Holidays</a></li>
                             <li><hr class="dropdown-divider"></li>
-                            <li><a class="dropdown-item" href="#" onclick="updateBalances()">
-                                <i class="ri-refresh-line icon me-2"></i>Update Balances</a></li>
+                            {# Relabeled from "Update Balances" — that name implied
+                               a manual recompute step. Used/Remaining below are now
+                               computed live on every page load (Part 1), so nothing
+                               ever needs recalculating; this link still goes to the
+                               same page, which is genuinely still needed for its
+                               other job: setting each employee's Allocated figure
+                               (the separately parked 0.0 issue) — that's a real
+                               admin action, not a stale relic, so the link stays,
+                               just named for what it actually does now. #}
+                            <li><a class="dropdown-item" href="{{ url_for('payroll.leave_balances') }}">
+                                <i class="ri-settings-4-line icon me-2"></i>Set Allocations</a></li>
                         </ul>
                     </div>
                 </div>
@@ -38,18 +90,25 @@
         </div>
     </div>
 
-    <!-- Leave Statistics -->
+    <!-- Leave Statistics — same .stats-content > .stats-header >
+         .stats-text + .stats-icon structure as Orders'/Inventory's own KPI
+         cards (base.html's .stats-card convention), instead of a bare
+         Bootstrap flex row with no .stats-header's min-height anchor —
+         that's what let the icon drift out of consistent vertical
+         alignment against the title+value text block. -->
     <div class="row mb-4">
         <div class="col-md-3 mb-3">
             <div class="card stats-card stats-card-warning h-100">
                 <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div class="flex-grow-1">
-                            <div class="stats-title">Pending Requests</div>
-                            <div class="stats-value">{{ pending_requests|length }}</div>
-                        </div>
-                        <div class="stats-icon">
-                            <i class="ri-time-line icon"></i>
+                    <div class="stats-content">
+                        <div class="stats-header">
+                            <div class="stats-text">
+                                <div class="stats-title">Pending Requests</div>
+                                <div class="stats-value">{{ pending_requests|length }}</div>
+                            </div>
+                            <div class="stats-icon">
+                                <i class="ri-time-line icon"></i>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -58,13 +117,15 @@
         <div class="col-md-3 mb-3">
             <div class="card stats-card stats-card-success h-100">
                 <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div class="flex-grow-1">
-                            <div class="stats-title">Approved This Month</div>
-                            <div class="stats-value">{{ approved_this_month or 0 }}</div>
-                        </div>
-                        <div class="stats-icon">
-                            <i class="ri-checkbox-circle-line icon"></i>
+                    <div class="stats-content">
+                        <div class="stats-header">
+                            <div class="stats-text">
+                                <div class="stats-title">Approved This Month</div>
+                                <div class="stats-value">{{ approved_this_month or 0 }}</div>
+                            </div>
+                            <div class="stats-icon">
+                                <i class="ri-checkbox-circle-line icon"></i>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -73,15 +134,17 @@
         <div class="col-md-3 mb-3">
             <div class="card stats-card stats-card-info h-100">
                 <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div class="flex-grow-1">
-                            <div class="stats-title">Total Leave Days</div>
-                            <div class="stats-value">
-                                {{ leave_balances|sum(attribute='allocated_days')|round|int }}
+                    <div class="stats-content">
+                        <div class="stats-header">
+                            <div class="stats-text">
+                                <div class="stats-title">Total Leave Days</div>
+                                <div class="stats-value">
+                                    {{ leave_balances|sum(attribute='allocated_days')|round|int }}
+                                </div>
                             </div>
-                        </div>
-                        <div class="stats-icon">
-                            <i class="ri-calendar-2-line icon"></i>
+                            <div class="stats-icon">
+                                <i class="ri-calendar-2-line icon"></i>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -90,15 +153,17 @@
         <div class="col-md-3 mb-3">
             <div class="card stats-card stats-card-danger h-100">
                 <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div class="flex-grow-1">
-                            <div class="stats-title">Used Days</div>
-                            <div class="stats-value">
-                                {{ leave_balances|sum(attribute='used_days')|round|int }}
+                    <div class="stats-content">
+                        <div class="stats-header">
+                            <div class="stats-text">
+                                <div class="stats-title">Used Days</div>
+                                <div class="stats-value">
+                                    {{ leave_balances|sum(attribute='used_days')|round|int }}
+                                </div>
                             </div>
-                        </div>
-                        <div class="stats-icon">
-                            <i class="ri-subtract-circle-line icon"></i>
+                            <div class="stats-icon">
+                                <i class="ri-subtract-circle-line icon"></i>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -124,11 +189,9 @@
                             <thead>
                                 <tr>
                                     <th>Employee</th>
-                                    <th>Leave Type</th>
                                     <th>Allocated</th>
                                     <th>Used</th>
                                     <th>Remaining</th>
-                                    <th>Balance Bar</th>
                                     <th>Actions</th>
                                 </tr>
                             </thead>
@@ -136,23 +199,9 @@
                                 {% for balance in leave_balances %}
                                 <tr>
                                     <td>{{ balance.employee_name }}</td>
-                                    <td>
-                                        <span class="badge" style="background-color: {{ balance.color }}; color: white;">
-                                            {{ balance.leave_type_name }}
-                                        </span>
-                                    </td>
                                     <td>{{ "%.1f"|format(balance.allocated_days) }}</td>
                                     <td>{{ "%.1f"|format(balance.used_days) }}</td>
                                     <td><strong>{{ "%.1f"|format(balance.remaining_days) }}</strong></td>
-                                    <td>
-                                        <div class="progress" style="width: 100px;">
-                                            {% set percentage = (balance.used_days / balance.allocated_days * 100) if balance.allocated_days > 0 else 0 %}
-                                            <div class="progress-bar" role="progressbar"
-                                                 style="width: {{ percentage }}%; background-color: {{ balance.color }};"
-                                                 aria-valuenow="{{ percentage }}" aria-valuemin="0" aria-valuemax="100">
-                                            </div>
-                                        </div>
-                                    </td>
                                     <td>
                                         <button class="btn btn-sm btn-outline-primary" onclick="viewLeaveHistory('{{ balance.staff_id }}')" title="View History">
                                             <i class="ri-history-line icon"></i>
@@ -196,10 +245,13 @@
                                             {{ request.leave_type_name }}
                                         </span>
                                     </p>
-                                    <small class="text-muted">
+                                    <small class="text-muted d-block">
                                         {{ request.start_date.strftime('%m/%d') }} - {{ request.end_date.strftime('%m/%d') }}
-                                        ({{ "%.1f"|format(request.total_days) }} days)
+                                        ({{ "%.0f"|format(request.total_days) }} days)
                                     </small>
+                                    {% if request.reason %}
+                                    <small class="text-muted d-block fst-italic">"{{ request.reason }}"</small>
+                                    {% endif %}
                                 </div>
                                 <div class="d-flex gap-1">
                                     <button class="btn btn-sm btn-outline-success" onclick="approveRequest('{{ request.id }}')"
@@ -222,6 +274,113 @@
                         <i class="ri-calendar-check-line icon" style="font-size: 48px; color: #dee2e6;"></i>
                         <p class="mt-3 text-muted">No pending requests</p>
                         <small class="text-muted">All caught up!</small>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- All Leave Requests — every status (Pending/Approved/Rejected), not
+         just the Pending card above, so a decision made there stays
+         reviewable afterward instead of disappearing. Filterable by
+         employee/status/date range (routes/payroll.py's leave()). -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="card-title mb-0">
+                        <i class="ri-history-line icon me-2"></i>
+                        All Leave Requests
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <form method="GET" action="{{ url_for('payroll.leave') }}" class="history-filter-row mb-3">
+                        <div class="history-filter-group">
+                            <div class="history-filter-label">Employee</div>
+                            <select name="employee_id" class="form-select form-select-sm" style="min-width: 12rem;" onchange="this.form.submit()">
+                                <option value="">All Employees</option>
+                                {% for s in leave_request_staff %}
+                                <option value="{{ s.id }}" {{ 'selected' if history_filters.employee_id == s.id|string else '' }}>{{ s.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="history-filter-divider d-none d-md-block"></div>
+                        <div class="history-filter-group">
+                            <div class="history-filter-label">Status</div>
+                            <select name="status" class="form-select form-select-sm" style="min-width: 10rem;" onchange="this.form.submit()">
+                                <option value="">All Statuses</option>
+                                <option value="pending" {{ 'selected' if history_filters.status == 'pending' else '' }}>Pending</option>
+                                <option value="approved" {{ 'selected' if history_filters.status == 'approved' else '' }}>Approved</option>
+                                <option value="rejected" {{ 'selected' if history_filters.status == 'rejected' else '' }}>Rejected</option>
+                            </select>
+                        </div>
+                        <div class="history-filter-divider d-none d-md-block"></div>
+                        <div class="history-filter-group">
+                            <div class="history-filter-label">From</div>
+                            <input type="date" name="date_from" class="form-control form-control-sm" value="{{ history_filters.date_from }}">
+                        </div>
+                        <div class="history-filter-group">
+                            <div class="history-filter-label">To</div>
+                            <input type="date" name="date_to" class="form-control form-control-sm" value="{{ history_filters.date_to }}">
+                        </div>
+                        <div class="history-filter-group justify-content-end">
+                            <div class="history-filter-label">&nbsp;</div>
+                            <div class="d-flex gap-2">
+                                <button type="submit" class="btn btn-sm btn-primary">Apply</button>
+                                {% if history_filters.employee_id or history_filters.status or history_filters.date_from or history_filters.date_to %}
+                                <a href="{{ url_for('payroll.leave') }}" class="btn btn-sm btn-outline-secondary">Clear</a>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </form>
+
+                    {% if all_leave_requests %}
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Employee</th><th>Type</th><th>Dates</th><th class="text-end">Days</th>
+                                    <th>Reason</th><th class="text-center">Status</th>
+                                    <th>Reviewed By</th><th>Reviewed On</th><th>Comment</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for r in all_leave_requests %}
+                                <tr>
+                                    <td><strong>{{ r.employee_name }}</strong></td>
+                                    <td><span class="badge" style="background-color: {{ r.color }}; color: white;">{{ r.leave_type_name }}</span></td>
+                                    <td>
+                                        {{ r.start_date.strftime('%b %d, %Y') }} – {{ r.end_date.strftime('%b %d, %Y') }}
+                                        {% if r.applied_start_date and r.applied_start_date != r.start_date %}
+                                        <br><span class="badge" style="background:#fdf2e3; color:#6b4e0f;" title="Adjusted because leading date(s) already had logged attendance">
+                                            Applied: {{ r.applied_start_date.strftime('%b %d, %Y') }} – {{ r.end_date.strftime('%b %d, %Y') }}
+                                        </span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-end">{{ '%.0f'|format(r.total_days) }}</td>
+                                    <td class="text-muted small">{{ r.reason or '—' }}</td>
+                                    <td class="text-center">
+                                        {% if r.status == 'approved' %}
+                                        <span class="badge bg-success">Approved</span>
+                                        {% elif r.status == 'rejected' %}
+                                        <span class="badge bg-danger">Rejected</span>
+                                        {% else %}
+                                        <span class="badge status-badge-pending">Pending</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>{{ r.approved_by_name or '—' }}</td>
+                                    <td>{{ r.approved_at.strftime('%b %d, %Y %I:%M %p') if r.approved_at else '—' }}</td>
+                                    <td class="text-muted small">{{ r.comments or '—' }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="text-center text-muted py-4">
+                        <i class="ri-history-line icon" style="font-size: 40px; color: #dee2e6;"></i>
+                        <p class="mt-2 mb-0 small">No leave requests match this filter.</p>
                     </div>
                     {% endif %}
                 </div>
@@ -277,6 +436,31 @@
     </div>
 </div>
 
+<!-- Leave Decision Modal (Approve/Reject) — requires a non-empty reason
+     before the decision is confirmed, replacing the old bare window.prompt()
+     reject flow and giving Approve a reason field it never had before. -->
+<div class="modal fade" id="leaveDecisionModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="leaveDecisionTitle">Confirm Decision</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p id="leaveDecisionMessage" class="mb-3"></p>
+                <label for="leaveDecisionReason" class="form-label">Reason <span class="text-danger" id="leaveDecisionReasonAsterisk">*</span></label>
+                <textarea class="form-control" id="leaveDecisionReason" rows="3"></textarea>
+                <div class="invalid-feedback" id="leaveDecisionReasonError">A reason is required before this decision can be confirmed.</div>
+                <div class="form-text text-end" id="leaveDecisionWordCount">0 words</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" id="leaveDecisionConfirmBtn">Confirm</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Leave Request Modal -->
 <div class="modal fade" id="leaveRequestModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
@@ -296,54 +480,80 @@
 </div>
 
 <script>
-// Approve/Reject leave requests
-function approveRequest(requestId) {
-    showConfirmationModal(
-        'Approve Leave Request',
-        'Are you sure you want to approve this leave request?',
-        () => {
-            fetch(`/payroll/leave/approve/${requestId}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams()
-            })
-            .then(response => {
-                if (response.ok) {
-                    showAlert('success', 'Leave request approved!');
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    showAlert('danger', 'Error approving request');
-                }
-            })
-            .catch(error => {
-                showAlert('danger', 'Error approving request');
-                console.error('Error:', error);
-            });
-        }
-    );
-}
+// Approve/Reject leave requests — both routed through the same
+// leaveDecisionModal. Reason is MANDATORY only for Reject (red asterisk +
+// blocks confirmation if empty); for Approve it's optional — the asterisk
+// and the empty-reason block both toggle off, per action, every time the
+// modal opens (never a global setting). Server-side mirrors this exactly:
+// reject_leave still requires a non-empty comment, approve_leave does not.
+function showLeaveDecisionModal(title, message, endpoint, successMessage, reasonRequired) {
+    document.getElementById('leaveDecisionTitle').textContent = title;
+    document.getElementById('leaveDecisionMessage').textContent = message;
+    const reasonEl = document.getElementById('leaveDecisionReason');
+    const asteriskEl = document.getElementById('leaveDecisionReasonAsterisk');
+    reasonEl.value = '';
+    reasonEl.classList.remove('is-invalid');
+    asteriskEl.style.display = reasonRequired ? '' : 'none';
+    updateLeaveDecisionWordCount();
 
-function rejectRequest(requestId) {
-    const comments = prompt('Please provide a reason for rejection:');
-    if (comments !== null) {
-        fetch(`/payroll/leave/reject/${requestId}`, {
+    const confirmBtn = document.getElementById('leaveDecisionConfirmBtn');
+    confirmBtn.onclick = () => {
+        const comments = reasonEl.value.trim();
+        if (reasonRequired && !comments) {
+            reasonEl.classList.add('is-invalid');
+            return;
+        }
+        reasonEl.classList.remove('is-invalid');
+        fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: new URLSearchParams({ comments })
         })
         .then(response => {
             if (response.ok) {
-                showAlert('success', 'Leave request rejected!');
+                bootstrap.Modal.getInstance(document.getElementById('leaveDecisionModal')).hide();
+                showAlert('success', successMessage);
                 setTimeout(() => location.reload(), 1000);
             } else {
-                showAlert('danger', 'Error rejecting request');
+                response.json().then(data => {
+                    showAlert('danger', data.error || 'Error processing request');
+                }).catch(() => showAlert('danger', 'Error processing request'));
             }
         })
         .catch(error => {
-            showAlert('danger', 'Error rejecting request');
+            showAlert('danger', 'Error processing request');
             console.error('Error:', error);
         });
-    }
+    };
+
+    new bootstrap.Modal(document.getElementById('leaveDecisionModal')).show();
+}
+
+function approveRequest(requestId) {
+    showLeaveDecisionModal(
+        'Approve Leave Request',
+        'Are you sure you want to approve this leave request?',
+        `/payroll/leave/approve/${requestId}`,
+        'Leave request approved!',
+        false
+    );
+}
+
+function rejectRequest(requestId) {
+    showLeaveDecisionModal(
+        'Reject Leave Request',
+        'Are you sure you want to reject this leave request?',
+        `/payroll/leave/reject/${requestId}`,
+        'Leave request rejected!',
+        true
+    );
+}
+
+// Live word count — no cap enforced, shared by Approve (optional) and
+// Reject (mandatory) since both use the same textarea.
+function updateLeaveDecisionWordCount() {
+    const words = document.getElementById('leaveDecisionReason').value.trim().split(/\s+/).filter(Boolean);
+    document.getElementById('leaveDecisionWordCount').textContent = words.length + (words.length === 1 ? ' word' : ' words');
 }
 
 function viewLeaveHistory(staffId) {
@@ -358,10 +568,6 @@ function manageLeaveTypes() {
 
 function manageHolidays() {
     window.location.href = '/payroll/leave/holidays';
-}
-
-function updateBalances() {
-    window.location.href = '/payroll/leave/balances';
 }
 
 function switchView(viewType) {
@@ -423,6 +629,13 @@ function showAlert(type, message) {
         }
     }, 5000);
 }
+
+document.getElementById('leaveDecisionReason').addEventListener('input', function () {
+    if (this.value.trim()) {
+        this.classList.remove('is-invalid');
+    }
+    updateLeaveDecisionWordCount();
+});
 
 // Initialize calendar when page loads
 document.addEventListener('DOMContentLoaded', function() {

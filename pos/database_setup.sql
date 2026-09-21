@@ -192,6 +192,18 @@ ALTER TABLE staff ADD COLUMN IF NOT EXISTS work_break_minutes INTEGER DEFAULT 0;
 -- and ifsc_code already existed; this is the one genuinely missing bank field).
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS bank_name VARCHAR(150);
 
+-- Per-employee pay mode: 'monthly' (default, existing Payable Days x Per Day
+-- Pay formula, unchanged) or 'hourly' (Hours Worked x Hourly Rate, new — see
+-- routes/payroll.py save_salary_calculation). hourly_rate is only required
+-- when pay_mode = 'hourly'. hourly_paid_leave controls, per Hourly employee,
+-- whether an approved/resolved leave day credits standard_hours_per_day x
+-- hourly_rate (default FALSE = unpaid leave, since there's no "day" unit in
+-- hourly pay unless an admin explicitly opts an employee into paid leave).
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS pay_mode VARCHAR(10) DEFAULT 'monthly'
+    CHECK (pay_mode IN ('monthly', 'hourly'));
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS hourly_rate DECIMAL(10,2);
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS hourly_paid_leave BOOLEAN DEFAULT FALSE;
+
 -- Add manager relationships after base tables exist
 ALTER TABLE departments
 ADD COLUMN IF NOT EXISTS manager_id UUID;
@@ -851,6 +863,14 @@ ALTER TABLE payroll_entries ADD COLUMN IF NOT EXISTS per_day_rate DECIMAL(10,2);
 -- (1.0 per full day + 0.5 per half day) — this column is only for display
 -- (Payment History shows which specific dates were counted).
 ALTER TABLE payroll_entries ADD COLUMN IF NOT EXISTS leave_dates JSONB;
+
+-- Snapshots which formula produced THIS row at save time, independent of the
+-- employee's CURRENT staff.pay_mode — so switching an employee's mode later
+-- never reinterprets a historical entry. 'monthly' uses total_days/leave_days/
+-- payable_days/per_day_rate above; 'hourly' uses regular_hours/regular_pay
+-- (the pre-existing hourly columns at the top of this table) instead, leaving
+-- the day-based columns NULL.
+ALTER TABLE payroll_entries ADD COLUMN IF NOT EXISTS pay_mode VARCHAR(10) DEFAULT 'monthly';
 
 -- 'processed' distinguishes a bulk Process All entry from an individually
 -- Saved one ('calculated') — drives the Pending/Saved/Processed 3-state

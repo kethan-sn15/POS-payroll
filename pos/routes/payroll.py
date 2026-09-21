@@ -1,15 +1,18 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, current_app, session
-from database import execute_query, execute_query_one
-from security import current_user_role, ROLE_ADMIN
+from database import execute_query, execute_query_one, record_audit_log
+from otp_utils import send_password_changed_email
+from password_vault import encrypt_password, decrypt_password
+from security import get_or_create_current_user
 from attendance_jobs import run_daily_attendance_checks
 from .auth import login_required
-from .helpers import (get_current_staff_id, compute_standard_hours_per_day, time_to_12h_parts,
+from .helpers import (compute_standard_hours_per_day, time_to_12h_parts,
                        format_time12, format_hrs_min)
 from datetime import datetime, date, timedelta
 import calendar
 import json
 import re
 import uuid
+import psycopg2
 
 payroll_bp = Blueprint('payroll', __name__)
 
@@ -28,6 +31,174 @@ def _leave_crumb(url=None):
 
 def _reports_crumb(url=None):
     return {'label': 'Reports', 'url': url or url_for('payroll.reports')}
+
+
+def _employee_accounts_crumb(url=None):
+    return {'label': 'Employee Accounts', 'url': url or url_for('payroll.employee_accounts')}
+
+
+def _dedupe_by_id(rows, id_key='id'):
+    """Display-level dedupe for any employee list/dropdown: keeps the FIRST
+    row seen for each distinct id_key value, preserving order. Always keys
+    on the real ID, never on the display name — two different employees who
+    happen to share a name must never be collapsed into one entry, only
+    literal repeats of the same person (e.g. from a one-to-many JOIN fanout)
+    are removed. Never touches the underlying staff rows/query results
+    themselves — purely a presentation-layer filter applied to whatever list
+    is about to be handed to a template."""
+    seen = set()
+    deduped = []
+    for row in rows:
+        key = row[id_key]
+        if key not in seen:
+            seen.add(key)
+            deduped.append(row)
+    return deduped
+
+
+@payroll_bp.route('/employee-accounts')
+@login_required
+def employee_accounts():
+    """Employee Portal login administration: every employee's portal
+    email + whether a password is set, with an edit/reset action per row.
+    Deliberately lives here, NOT in the Staff module — Staff must not be
+    touched for this feature (see this batch's explicit scope rule); Payroll
+    already owns the rest of what an employee's own Portal experience is
+    built from (Leave, Attendance, the pay/bank fields on Employee Profile),
+    so this is a natural sibling rather than a new top-level nav item."""
+    staff_rows = execute_query("""
+        SELECT s.id, s.employee_id, s.first_name, s.last_name, s.email,
+               (s.password_hash IS NOT NULL OR s.password_encrypted IS NOT NULL) AS has_password,
+               (s.password_encrypted IS NOT NULL) AS password_viewable,
+               s.portal_login_enabled, s.is_active,
+               d.name AS department_name
+        FROM staff s
+        LEFT JOIN departments d ON s.department_id = d.id
+        ORDER BY s.is_active DESC, s.employee_id
+    """, fetch=True) or []
+
+    breadcrumbs = [_home_crumb(), {'label': 'Employee Accounts', 'url': None}]
+    return render_template('payroll/employee_accounts.html', staff_rows=staff_rows, breadcrumbs=breadcrumbs)
+
+
+@payroll_bp.route('/employee-accounts/<staff_id>/update', methods=['POST'])
+@login_required
+def employee_accounts_update(staff_id):
+    """Set/change one employee's Portal login email and/or reset their
+    password from here. Email and Password are both mandatory fields on
+    this screen (Part 4) — Email can never be cleared to blank; Password
+    must be set at least once (first-time setup), but on a later edit,
+    leaving it blank keeps the current password rather than forcing a
+    reset on every save (the same "leave blank to keep current" convention
+    used before this was relocated out of Staff). Always hashed via
+    encrypt_password (reversible — see password_vault.py) — never
+    logged in plain text, and restricted to authenticated admin sessions
+    only. Sends a "your password was changed" confirmation email (Part 5)
+    via the same SMTP infrastructure as the OTP flow when a password was
+    actually reset — failure to send never blocks the reset itself. Also
+    writes an audit log entry (who changed it, for whom, when)."""
+    staff = execute_query_one("SELECT id, email, password_hash, password_encrypted FROM staff WHERE id = %s", (staff_id,))
+    if not staff:
+        flash('Employee not found.', 'error')
+        return redirect(url_for('payroll.employee_accounts'))
+
+    email = (request.form.get('email') or '').strip().lower()
+    new_password = request.form.get('new_password') or ''
+
+    if not email:
+        flash('Portal Login Email is required.', 'error')
+        return redirect(url_for('payroll.employee_accounts'))
+
+    if not new_password and not staff.get('password_hash') and not staff.get('password_encrypted'):
+        flash('A password is required — this employee has no portal password set yet.', 'error')
+        return redirect(url_for('payroll.employee_accounts'))
+
+    if new_password and len(new_password) < 8:
+        flash('New password must be at least 8 characters.', 'error')
+        return redirect(url_for('payroll.employee_accounts'))
+
+    try:
+        if new_password:
+            # Overwrites (invalidates) whatever was there before — legacy
+            # hash or prior encrypted value — with the new encrypted
+            # password; nothing of the old one is retained anywhere.
+            execute_query(
+                "UPDATE staff SET email = %s, password_hash = NULL, password_encrypted = %s, "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+                (email, encrypt_password(new_password), staff_id))
+            flash('Portal email and password updated.', 'success')
+            send_password_changed_email(email, 'Employee Portal')
+            admin_user = get_or_create_current_user()
+            record_audit_log(
+                actor_user_id=admin_user['id'] if admin_user else None, actor_api_key_id=None,
+                action='employee_portal.password_changed', target_type='staff', target_id=staff_id,
+                route=request.path, method=request.method, status_code=200,
+                ip_address=request.remote_addr, user_agent=request.headers.get('User-Agent'),
+                success=True, metadata={'employee_email': email},
+            )
+        else:
+            execute_query(
+                "UPDATE staff SET email = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+                (email, staff_id))
+            flash('Portal email updated.', 'success')
+    except psycopg2.IntegrityError:
+        flash('That email is already in use by another account.', 'error')
+
+    return redirect(url_for('payroll.employee_accounts'))
+
+
+@payroll_bp.route('/employee-accounts/<staff_id>/password', methods=['GET'])
+@login_required
+def employee_accounts_reveal_password(staff_id):
+    """Returns the real, decrypted current Employee Portal password for one
+    employee — the ONLY place in the app this ever happens. Reachable only
+    from here: this route lives in payroll_bp, gated (same as every other
+    route in this blueprint, via payroll_bp.before_request in app.py) behind
+    payroll_access_guard's payroll.view permission check, so it is never
+    reachable from the Employee Portal or any non-admin session. Called via
+    fetch() by the Edit modal's "Current Password" eye toggle (Part 2) —
+    fetched fresh on every reveal (not cached from page load) so each
+    genuine view is captured, and every call is logged to audit_logs."""
+    staff = execute_query_one(
+        "SELECT id, email, password_encrypted FROM staff WHERE id = %s", (staff_id,))
+    if not staff:
+        return jsonify({'success': False, 'message': 'Employee not found.'}), 404
+
+    plain = decrypt_password(staff['password_encrypted']) if staff.get('password_encrypted') else None
+    if plain is None:
+        return jsonify({'success': False, 'message': 'Not viewable — please reset to enable viewing.'})
+
+    admin_user = get_or_create_current_user()
+    record_audit_log(
+        actor_user_id=admin_user['id'] if admin_user else None, actor_api_key_id=None,
+        action='employee_portal.password_viewed', target_type='staff', target_id=staff_id,
+        route=request.path, method=request.method, status_code=200,
+        ip_address=request.remote_addr, user_agent=request.headers.get('User-Agent'),
+        success=True, metadata={'employee_email': staff.get('email')},
+    )
+    return jsonify({'success': True, 'password': plain})
+
+
+@payroll_bp.route('/employee-accounts/<staff_id>/toggle-access', methods=['POST'])
+@login_required
+def employee_accounts_toggle_access(staff_id):
+    """Flip Login Access for one employee (Part 4) — independent of
+    staff.is_active (general HR status). When off, portal.login() blocks
+    that employee's sign-in outright (even with a correct email/password)
+    with a specific "access disabled" message instead of a generic
+    incorrect-credentials error, and any session they already have is
+    ended on its next request (security.get_or_create_current_user).
+    Nothing is deleted — turning it back on restores access as-is."""
+    staff = execute_query_one("SELECT id, portal_login_enabled FROM staff WHERE id = %s", (staff_id,))
+    if not staff:
+        flash('Employee not found.', 'error')
+        return redirect(url_for('payroll.employee_accounts'))
+
+    new_state = not staff['portal_login_enabled']
+    execute_query("UPDATE staff SET portal_login_enabled = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+                  (new_state, staff_id))
+    flash(f"Login Access {'enabled' if new_state else 'disabled'}.", 'success')
+    return redirect(url_for('payroll.employee_accounts'))
 
 
 def _cycle_chain_crumbs(from_cycle, origin, carry_location, cycle_origin=None, hist_year=None, hist_location=None):
@@ -94,12 +265,17 @@ def _next_calendar_month_year(existing_cycles):
 def _approved_leave_request_dates(staff_id, period_start, period_end):
     """Every individual date (as an ISO string) covered by an APPROVED
     leave_request for this staff member that overlaps [period_start,
-    period_end]. Expands each request's start_date..end_date range, clipped
-    to the period, into one date string per day."""
+    period_end]. Expands each request's EFFECTIVE range — applied_start_date
+    (if set — see Part 5's partial multi-day conflict resolution in
+    approve_leave/_detect_leave_attendance_conflicts) instead of start_date,
+    since applied_start_date is where the leave actually starts once its
+    leading date(s) with already-logged hours have been excluded — through
+    end_date (the range's end is never trimmed by that rule), clipped to the
+    period, into one date string per day."""
     reqs = execute_query("""
-        SELECT start_date, end_date FROM leave_requests
+        SELECT COALESCE(applied_start_date, start_date) AS start_date, end_date FROM leave_requests
         WHERE staff_id = %s AND status = 'approved'
-          AND start_date <= %s AND end_date >= %s
+          AND COALESCE(applied_start_date, start_date) <= %s AND end_date >= %s
     """, (staff_id, period_end, period_start), fetch=True) or []
     dates = []
     for r in reqs:
@@ -109,6 +285,45 @@ def _approved_leave_request_dates(staff_id, period_start, period_end):
             dates.append(d.isoformat())
             d += timedelta(days=1)
     return dates
+
+
+def _approved_leave_overlap_dates(staff_id, start_date, end_date):
+    """Part 8 — leave-vs-leave overlap prevention. Every individual date (as
+    a date object) in [start_date, end_date] that already falls within an
+    APPROVED leave request for this SAME employee — Pending/Rejected/
+    Cancelled requests never block a new one, only Approved does, and this
+    is scoped per staff_id so one employee's approved leave can never block
+    a different employee. Uses each existing request's EFFECTIVE range
+    (COALESCE(applied_start_date, start_date), same as
+    _approved_leave_request_dates) rather than its originally-requested
+    start_date, since a leading date trimmed off by the multi-day
+    partial-conflict rule (Part 5) is no longer actually covered by that
+    leave — only the effective range should be able to block a new request.
+    A completely separate check from leave-vs-attendance conflict detection
+    (_detect_leave_attendance_conflicts) — that's logged-hours-vs-leave on
+    the SAME request; this is leave-vs-leave across DIFFERENT requests."""
+    overlapping = execute_query("""
+        SELECT COALESCE(applied_start_date, start_date) AS start_date, end_date
+        FROM leave_requests
+        WHERE staff_id = %s AND status = 'approved'
+          AND COALESCE(applied_start_date, start_date) <= %s AND end_date >= %s
+    """, (staff_id, end_date, start_date), fetch=True) or []
+    conflict_dates = set()
+    for r in overlapping:
+        d = max(r['start_date'], start_date)
+        last = min(r['end_date'], end_date)
+        while d <= last:
+            conflict_dates.add(d)
+            d += timedelta(days=1)
+    return sorted(conflict_dates)
+
+
+def _format_leave_overlap_error(overlap_dates):
+    """Shared, specific (never generic) error message for Part 8 — names
+    every conflicting date rather than just saying "dates unavailable"."""
+    formatted = ', '.join(d.strftime('%b %d, %Y') for d in overlap_dates)
+    verb = 'is' if len(overlap_dates) == 1 else 'are'
+    return f"{formatted} {verb} already marked as approved leave. Please choose different dates."
 
 
 def _attendance_marked_leave_dates(staff_id, period_start, period_end):
@@ -122,42 +337,243 @@ def _attendance_marked_leave_dates(staff_id, period_start, period_end):
     return [m['mark_date'].isoformat() for m in marks]
 
 
-def _effective_leave_dates(staff_id, period_start, period_end, saved_leave_dates=None):
-    """Single source of truth for a Pay Calculator's "Leave Days Taken":
-    the union of (a) whatever leave_dates were already explicitly saved on
-    this cycle's payroll_entries row (an admin's own prior edits — always
-    kept, including any half-day flag), (b) dates covered by an APPROVED
-    leave_request, and (c) dates marked On Leave via the Attendance
-    page. (b) and (c) are two different ADMISSION paths to the same
-    underlying fact ("this employee didn't work this day") and are merged
-    by date so a day covered by both never counts twice — de-duplication
-    here is keyed purely on the date string, first-seen-wins (so an
-    already-saved half-day flag is never silently overwritten by a plain
-    full-day auto-fill).
+def _leave_attendance_conflict_resolutions(staff_id, period_start, period_end):
+    """{date_iso: pay_resolution} for every attendance_leave_conflicts row
+    in this period — pay_resolution is None for a still-unresolved conflict
+    (the dict key is still present; only the value is None), which is how
+    callers tell "no conflict at all" (key absent) apart from "conflict,
+    not yet resolved" (key present, value None)."""
+    rows = execute_query("""
+        SELECT conflict_date, pay_resolution FROM attendance_leave_conflicts
+        WHERE staff_id = %s AND conflict_date BETWEEN %s AND %s
+    """, (staff_id, period_start, period_end), fetch=True) or []
+    return {r['conflict_date'].isoformat(): r['pay_resolution'] for r in rows}
 
-    Returns (merged_leave_dates, auto_filled_count) — the second value is
-    how many entries came from (b)/(c) and were NOT already present in
-    `saved_leave_dates`, used to show a transparency note in the UI so an
-    admin always knows when Attendance/Leave data has silently pre-filled
-    the form for them."""
-    seen = set()
+
+def _effective_leave_dates(staff_id, period_start, period_end):
+    """Single source of truth for the Pay Calculator's "Leave Days Taken" —
+    and, per the policy reversal that removed manual leave-day selection
+    from the Pay Calculator entirely, the ONLY source: there is no more
+    admin-editable override to merge in. Leave days are always exactly the
+    union of (a) dates covered by an APPROVED leave_request, and (b) dates
+    marked On Leave via the Attendance page (attendance_leave_marks,
+    including auto-marks). (a) and (b) are two different ADMISSION paths to
+    the same underlying fact ("this employee didn't work this day") and are
+    merged by date so a day covered by both never counts twice.
+
+    A date from (a)/(b) that also has an attendance_leave_conflicts row
+    (real logged hours the same day) is instead resolved by pay_resolution:
+    'worked' EXCLUDES it entirely (a real payable day, not leave); any other
+    resolved value ('leave', or a legacy 'half_day' row from before
+    half-day support was removed — see the module-level note near
+    _compute_pay_figures) counts as one normal full leave day, since
+    half-day leave is not currently a supported concept anywhere in this
+    app. An unresolved conflict (pay_resolution IS NULL) also excludes it
+    (defaults to worked, per the stated policy) but is reported back
+    separately in case a caller wants to flag it.
+
+    Returns (leave_dates, leave_day_count, unresolved_conflict_dates) —
+    leave_dates is a list of {date, half} dicts (half is always False; the
+    key is kept only so a future half-day feature can reuse this shape),
+    sorted by date."""
+    conflict_resolutions = _leave_attendance_conflict_resolutions(staff_id, period_start, period_end)
+    unresolved_conflict_dates = set()
+
     merged = []
-    for d in (saved_leave_dates or []):
-        key = d['date'] if isinstance(d, dict) else d
-        if key not in seen:
-            seen.add(key)
-            merged.append(d if isinstance(d, dict) else {'date': d, 'half': False})
-
-    auto_filled = 0
-    combined_auto_dates = set(_approved_leave_request_dates(staff_id, period_start, period_end)) | \
+    combined_dates = set(_approved_leave_request_dates(staff_id, period_start, period_end)) | \
         set(_attendance_marked_leave_dates(staff_id, period_start, period_end))
-    for date_str in sorted(combined_auto_dates):
-        if date_str not in seen:
-            seen.add(date_str)
+    for date_str in sorted(combined_dates):
+        if date_str in conflict_resolutions:
+            resolution = conflict_resolutions[date_str]
+            if resolution == 'worked':
+                pass  # a real payable day — excluded from leave entirely
+            elif resolution:
+                merged.append({'date': date_str, 'half': False})  # 'leave' or legacy 'half_day' — a full day
+            else:
+                unresolved_conflict_dates.add(date_str)  # defaults to worked, flagged
+        else:
             merged.append({'date': date_str, 'half': False})
-            auto_filled += 1
 
-    return merged, auto_filled
+    return merged, len(merged), unresolved_conflict_dates
+
+
+def _worked_hours_by_date(staff_id, period_start, period_end):
+    """{date_iso: hours} from attendance_records for one staff member in one
+    period — same clock_in/clock_out -> hours math routes/portal.py's
+    attendance() already uses (there's no stored `hours` column, only
+    timestamps), just keyed by date instead of aggregated into a running
+    total. Used ONLY by the Hourly pay-mode calculation below; every other
+    consumer of attendance_records still treats it as tracking-only (see the
+    comment above the Clock In/Out section further down this file) — a day
+    with no clock_out yet (still clocked in) contributes 0 hours here, same
+    as it would for an in-progress Payable Days calculation."""
+    rows = execute_query("""
+        SELECT record_date, clock_in_time, clock_out_time FROM attendance_records
+        WHERE staff_id = %s AND record_date BETWEEN %s AND %s AND clock_out_time IS NOT NULL
+    """, (staff_id, period_start, period_end), fetch=True) or []
+    return {r['record_date'].isoformat(): round((r['clock_out_time'] - r['clock_in_time']).total_seconds() / 3600, 2)
+            for r in rows}
+
+
+def _compute_pay_figures(staff, staff_id, from_date, to_date, leave_dates, deduction_amount):
+    """Pure calculation shared by save_salary_calculation (admin explicit
+    Save) and _resync_entry_leave (automatic background re-sync when source
+    leave data changes after a Save) — kept as one function so the two
+    never drift into computing pay differently. `staff` needs
+    effective_salary, standard_hours_per_day-derived fields (via
+    compute_standard_hours_per_day), hourly_paid_leave, pay_mode,
+    hourly_rate. `leave_dates` is a [{date, half}] list, already the
+    authoritative one from _effective_leave_dates — never client-supplied.
+
+    Half-day leave has been removed entirely (whole days only, going
+    forward): every entry in `leave_dates` counts as exactly one full day
+    here regardless of its `half` flag — that key is only still present in
+    the shape for backward compatibility with any already-stored data, it
+    is never read for arithmetic anymore."""
+    total_days = (to_date - from_date).days + 1
+    leave_days = len(leave_dates)
+    payable_days = max(0, total_days - leave_days)
+    standard_hours = compute_standard_hours_per_day(staff)
+    pay_mode = staff.get('pay_mode') or 'monthly'
+
+    if pay_mode == 'hourly':
+        # Hourly: Pay = (Total Hours Worked in the period x Hourly Rate)
+        # - Amount Taken. A leave date counts 0% of that day's logged
+        # hours. If hourly_paid_leave is enabled, each leave date instead
+        # credits a full standard_hours_per_day as paid leave, at the same
+        # hourly_rate.
+        worked_hours_by_date = _worked_hours_by_date(staff_id, from_date, to_date)
+        leave_date_set = {d['date'] for d in leave_dates}
+        total_hours = 0.0
+        for date_iso, hours in worked_hours_by_date.items():
+            if date_iso not in leave_date_set:
+                total_hours += hours
+        if staff.get('hourly_paid_leave'):
+            total_hours += standard_hours * len(leave_dates)
+        total_hours = round(total_hours, 2)
+
+        hourly_rate = float(staff['hourly_rate']) if staff.get('hourly_rate') else 0
+        gross_pay = round(total_hours * hourly_rate, 2)
+        net_pay = round(gross_pay - deduction_amount, 2)
+        payable_days = None
+        per_day_rate = None
+        total_working_hours = total_hours
+    else:
+        # Monthly: Pay = (Payable Days x Per Day Pay) - Amount Taken.
+        salary = float(staff['effective_salary']) if staff.get('effective_salary') else 0
+        per_day_rate = (salary / total_days) if salary and total_days else 0
+        gross_pay = round(payable_days * per_day_rate, 2)
+        net_pay = round(gross_pay - deduction_amount, 2)
+        total_hours = None
+        # Reference-only figure — never enters the gross/net pay math above.
+        total_working_hours = round(payable_days * standard_hours, 2)
+
+    return {
+        'total_days': total_days, 'leave_days': leave_days, 'payable_days': payable_days,
+        'per_day_rate': per_day_rate, 'total_hours': total_hours, 'gross_pay': gross_pay,
+        'net_pay': net_pay, 'total_working_hours': total_working_hours, 'pay_mode': pay_mode,
+    }
+
+
+def _save_payroll_entry(staff_id, cycle_id, employee_type_id, leave_dates, deduction_amount, figures):
+    """Insert-or-update the day-based payroll_entries row for one staff
+    member in one cycle from an already-computed `figures` dict
+    (_compute_pay_figures) and the `leave_dates` that produced it. Shared by
+    save_salary_calculation (an explicit admin Save) and _resync_entry_leave
+    (an automatic correction), so both write the exact same set of columns
+    the exact same way."""
+    execute_query("""
+        INSERT INTO payroll_entries
+            (staff_id, payroll_cycle_id, employee_type_id, total_days, leave_days,
+             payable_days, per_day_rate, regular_hours, regular_pay, gross_pay, deductions, net_pay,
+             total_working_hours, leave_dates, pay_mode, status, processed_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, 'calculated', CURRENT_TIMESTAMP)
+        ON CONFLICT (staff_id, payroll_cycle_id) DO UPDATE SET
+            total_days = EXCLUDED.total_days,
+            leave_days = EXCLUDED.leave_days,
+            payable_days = EXCLUDED.payable_days,
+            per_day_rate = EXCLUDED.per_day_rate,
+            regular_hours = EXCLUDED.regular_hours,
+            regular_pay = EXCLUDED.regular_pay,
+            gross_pay = EXCLUDED.gross_pay,
+            deductions = EXCLUDED.deductions,
+            net_pay = EXCLUDED.net_pay,
+            total_working_hours = EXCLUDED.total_working_hours,
+            leave_dates = EXCLUDED.leave_dates,
+            pay_mode = EXCLUDED.pay_mode,
+            status = 'calculated',
+            processed_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+    """, (staff_id, cycle_id, employee_type_id, figures['total_days'], figures['leave_days'],
+          figures['payable_days'], figures['per_day_rate'], figures['total_hours'],
+          (figures['gross_pay'] if figures['pay_mode'] == 'hourly' else None),
+          figures['gross_pay'], deduction_amount, figures['net_pay'], figures['total_working_hours'],
+          json.dumps(leave_dates) if leave_dates else None, figures['pay_mode']))
+
+
+def _leave_dates_match(a, b):
+    """True if two [{date, half}] lists (in any order) cover the exact same
+    dates. Half-day leave has been removed (whole days only), so this
+    compares dates alone — a stored `half` flag from before that removal is
+    never a reason to consider two lists different."""
+    norm = lambda lst: sorted(d['date'] for d in (lst or []))
+    return norm(a) == norm(b)
+
+
+def _resync_entry_leave(entry, cycle):
+    """Re-derives a Saved payroll_entries row's Leave Days (and every pay
+    figure that depends on it) from CURRENT source data (approved leave
+    requests, Attendance auto-marks, resolved attendance/leave conflicts)
+    and silently corrects it if it has drifted since the entry was last
+    Saved — e.g. a leave request approved (or a conflict resolved) AFTER
+    this employee's entry already existed for this cycle. This is what lets
+    the Pay Calendar's employee table stay correct without an admin having
+    to reopen and re-save every affected employee's Pay Calculator by hand
+    (Amount Taken is preserved exactly as last entered — this never touches
+    it). No-ops (no extra query beyond the leave-date lookup) when nothing
+    has changed. Mutates `entry` in place so the caller's already-fetched
+    row reflects the correction immediately. `entry` may come from either
+    _load_cycle_view_data's aliased columns (entry_id) or a plain
+    `payroll_entries.*` row (id) — both are accepted."""
+    entry_id = entry.get('entry_id') or entry.get('id')
+    if not entry_id:
+        return
+    leave_dates, _count, _unresolved = _effective_leave_dates(
+        entry['staff_id'], cycle['start_date'], cycle['end_date'])
+    stored_leave_days = entry.get('leave_days')
+    # Half-day leave has been removed (whole days only) — a stored
+    # leave_days that isn't a whole number is itself stale (a leftover
+    # fractional value from before that removal, most likely on an Hourly
+    # row the one-time startup cleanup couldn't safely recompute — see
+    # init_remove_half_day_leave_data), even when the leave DATE set hasn't
+    # changed, so that alone also forces a recorrection here.
+    stored_is_whole = stored_leave_days is not None and float(stored_leave_days) == int(stored_leave_days)
+    if _leave_dates_match(entry.get('leave_dates'), leave_dates) and stored_is_whole:
+        return
+
+    staff = execute_query_one("""
+        SELECT s.id, COALESCE(pov.salary, s.monthly_salary, s.salary) AS effective_salary,
+               s.standard_hours_per_day, s.hourly_paid_leave,
+               COALESCE(pov.pay_mode, 'monthly') AS pay_mode, pov.hourly_rate AS hourly_rate,
+               s.work_start_time, s.work_end_time, s.work_break_minutes
+        FROM staff s
+        LEFT JOIN payroll_profile_overrides pov ON pov.staff_id = s.id
+        WHERE s.id = %s
+    """, (entry['staff_id'],))
+    if not staff:
+        return
+
+    figures = _compute_pay_figures(staff, entry['staff_id'], cycle['start_date'], cycle['end_date'],
+                                    leave_dates, float(entry.get('deductions') or 0))
+    _save_payroll_entry(entry['staff_id'], cycle['id'], entry['employee_type_id'],
+                         leave_dates, float(entry.get('deductions') or 0), figures)
+
+    entry['leave_days'] = figures['leave_days']
+    entry['payable_days'] = figures['payable_days']
+    entry['gross_pay'] = figures['gross_pay']
+    entry['net_pay'] = figures['net_pay']
+    entry['total_working_hours'] = figures['total_working_hours']
+    entry['leave_dates'] = leave_dates
 
 
 @payroll_bp.route('/')
@@ -222,7 +638,7 @@ def index():
         # populated for the general-roster view).
         popup_loc_clause = 'WHERE s.location_id = %s' if location_filter else ''
         popup_params = (location_filter,) if location_filter else ()
-        all_employees_popup = execute_query(f"""
+        all_employees_popup = _dedupe_by_id(execute_query(f"""
             SELECT s.id, s.first_name, s.last_name, s.is_active,
                    p.title AS position_title, d.name AS department_name,
                    l.name AS location_name
@@ -232,7 +648,7 @@ def index():
             LEFT JOIN locations l ON s.location_id = l.id
             {popup_loc_clause}
             ORDER BY s.is_active DESC, s.first_name, s.last_name
-        """, popup_params, fetch=True) or []
+        """, popup_params, fetch=True) or [])
 
         # Every existing Pay Calendar — for the Pay Calendar card's popup
         # list and the summary table below it (calculated_count/totals are
@@ -247,19 +663,37 @@ def index():
         # 'completed' cycle (locked by _load_cycle_view_data the moment it
         # first finishes) always shows 0 pending here too, so it can never
         # be reopened by that count drifting.
+        # calculated_count/total_gross_pay/total_net_pay are aggregated in
+        # Python (not a SQL SUM) so every entry can be self-healed first
+        # (see _resync_entry_leave) — a plain SUM(pe.gross_pay) here would
+        # silently keep showing a stale total after a leave request is
+        # approved (or a conflict resolved) for an employee whose entry was
+        # already Saved, exactly the bug this card exists to avoid.
+        pay_calendars_entries = execute_query("""
+            SELECT pc.id AS cycle_id, pc.start_date, pc.end_date,
+                   pe.id AS entry_id, pe.staff_id, pe.employee_type_id, pe.leave_dates, pe.deductions,
+                   pe.gross_pay, pe.net_pay
+            FROM payroll_cycles pc
+            JOIN payroll_entries pe ON pe.payroll_cycle_id = pc.id AND pe.total_days IS NOT NULL
+        """, fetch=True) or []
+        pay_calendar_totals = {}
+        for e in pay_calendars_entries:
+            _resync_entry_leave(e, {'id': e['cycle_id'], 'start_date': e['start_date'], 'end_date': e['end_date']})
+            agg = pay_calendar_totals.setdefault(
+                e['cycle_id'], {'calculated_count': 0, 'total_gross_pay': 0.0, 'total_net_pay': 0.0})
+            agg['calculated_count'] += 1
+            agg['total_gross_pay'] += float(e['gross_pay'] or 0)
+            agg['total_net_pay'] += float(e['net_pay'] or 0)
+
         pay_calendars_raw = execute_query("""
             SELECT pc.id, pc.name, pc.start_date, pc.end_date, pc.period_month, pc.period_year, pc.status,
-                   COUNT(pe.id) AS calculated_count,
-                   COALESCE(SUM(pe.gross_pay), 0) AS total_gross_pay,
-                   COALESCE(SUM(pe.net_pay), 0) AS total_net_pay,
                    (SELECT COUNT(*) FROM staff s2
                      WHERE s2.is_active = TRUE AND (s2.hire_date IS NULL OR s2.hire_date <= pc.end_date)) AS eligible_count
             FROM payroll_cycles pc
-            LEFT JOIN payroll_entries pe
-                   ON pe.payroll_cycle_id = pc.id AND pe.total_days IS NOT NULL
-            GROUP BY pc.id
             ORDER BY pc.period_year DESC, pc.period_month DESC
         """, fetch=True) or []
+        _empty_totals = {'calculated_count': 0, 'total_gross_pay': 0.0, 'total_net_pay': 0.0}
+        pay_calendars_raw = [{**c, **pay_calendar_totals.get(c['id'], _empty_totals)} for c in pay_calendars_raw]
         pay_calendars = []
         for c in pay_calendars_raw:
             if c['status'] == 'completed':
@@ -333,6 +767,22 @@ def index():
                 ORDER BY s.is_active DESC, s.first_name, s.last_name
             """, tuple(employee_params) if employee_params else None, fetch=True) or []
 
+        # Pending Leave Requests card — same query payroll/leave/index.html's
+        # own "Pending Requests" list already uses (routes/payroll.py's
+        # leave()), just surfaced here too so the Payroll home page has a
+        # visible entry point instead of requiring a trip to the separate
+        # Leave Management page. Company-wide (not location-scoped) to match
+        # that existing query exactly.
+        pending_leave_requests = execute_query("""
+            SELECT lr.*, s.first_name || ' ' || s.last_name as employee_name,
+                   lt.name as leave_type_name, lt.color
+            FROM leave_requests lr
+            JOIN staff s ON lr.staff_id = s.id
+            JOIN leave_types lt ON lr.leave_type_id = lt.id
+            WHERE lr.status = 'pending'
+            ORDER BY lr.created_at DESC
+        """, fetch=True) or []
+
         return render_template('payroll/index.html',
                              stats=stats, employees=employees,
                              all_employees_popup=all_employees_popup,
@@ -346,7 +796,8 @@ def index():
                              cycle=selected_calendar, entries=cycle_entries,
                              totals=cycle_totals, banner=cycle_banner,
                              next_month=next_month, next_year=next_year,
-                             existing_periods=existing_periods)
+                             existing_periods=existing_periods,
+                             pending_leave_requests=pending_leave_requests)
 
     except Exception as e:
         flash(f'Error loading payroll dashboard: {str(e)}', 'error')
@@ -358,7 +809,7 @@ def index():
                              pay_calendar_id='', selected_calendar=None,
                              cycle=None, entries=None, totals=None, banner=None,
                              next_month=next_month, next_year=next_year,
-                             existing_periods=[])
+                             existing_periods=[], pending_leave_requests=[])
 
 @payroll_bp.route('/history')
 @login_required
@@ -402,33 +853,49 @@ def _get_history_pay_calendars(location_filter=None, year_filter=None):
     """Pay Calendars list for the full-page History view — optionally
     narrowed to one Location (in which case Employees/Actual Salary/Pay are
     recomputed scoped to just that location's entries, same convention the
-    Cycle Detail page uses) and/or one Year. Uses correlated subqueries (not
-    a JOIN+GROUP BY) so the same location parameter can be reused across all
-    three aggregate columns without a fragile hand-built params list."""
-    loc_exists = 'AND EXISTS (SELECT 1 FROM staff s3 WHERE s3.id = pe.staff_id AND s3.location_id = %s)' if location_filter else ''
+    Cycle Detail page uses) and/or one Year.
+
+    calculated_count/total_gross_pay/total_net_pay are aggregated in Python
+    (not a SQL SUM) so every entry can be self-healed first (see
+    _resync_entry_leave) — same reason index()'s pay_calendars_raw does this
+    instead of a plain SUM: a stale stored gross/net pay must never survive
+    into this Total Pay column just because nobody happened to reopen that
+    employee's Pay Calculator after their leave was approved."""
+    loc_join = 'JOIN staff s3 ON s3.id = pe.staff_id AND s3.location_id = %s' if location_filter else ''
     eligible_loc = 'AND s2.location_id = %s' if location_filter else ''
     year_where = 'WHERE pc.period_year = %s' if year_filter else ''
 
-    params = []
-    if location_filter:
-        params.extend([location_filter, location_filter, location_filter, location_filter])
+    entry_params = [location_filter] if location_filter else []
+    entries = execute_query(f"""
+        SELECT pc.id AS cycle_id, pc.start_date, pc.end_date,
+               pe.id AS entry_id, pe.staff_id, pe.employee_type_id, pe.leave_dates, pe.deductions,
+               pe.gross_pay, pe.net_pay
+        FROM payroll_cycles pc
+        JOIN payroll_entries pe ON pe.payroll_cycle_id = pc.id AND pe.total_days IS NOT NULL
+        {loc_join}
+    """, tuple(entry_params) if entry_params else None, fetch=True) or []
+    cycle_totals = {}
+    for e in entries:
+        _resync_entry_leave(e, {'id': e['cycle_id'], 'start_date': e['start_date'], 'end_date': e['end_date']})
+        agg = cycle_totals.setdefault(e['cycle_id'], {'calculated_count': 0, 'total_gross_pay': 0.0, 'total_net_pay': 0.0})
+        agg['calculated_count'] += 1
+        agg['total_gross_pay'] += float(e['gross_pay'] or 0)
+        agg['total_net_pay'] += float(e['net_pay'] or 0)
+
+    params = [location_filter] if location_filter else []
     if year_filter:
         params.append(year_filter)
 
     raw = execute_query(f"""
         SELECT pc.id, pc.name, pc.start_date, pc.end_date, pc.period_month, pc.period_year, pc.status,
-               (SELECT COUNT(*) FROM payroll_entries pe
-                 WHERE pe.payroll_cycle_id = pc.id AND pe.total_days IS NOT NULL {loc_exists}) AS calculated_count,
-               (SELECT COALESCE(SUM(pe.gross_pay), 0) FROM payroll_entries pe
-                 WHERE pe.payroll_cycle_id = pc.id AND pe.total_days IS NOT NULL {loc_exists}) AS total_gross_pay,
-               (SELECT COALESCE(SUM(pe.net_pay), 0) FROM payroll_entries pe
-                 WHERE pe.payroll_cycle_id = pc.id AND pe.total_days IS NOT NULL {loc_exists}) AS total_net_pay,
                (SELECT COUNT(*) FROM staff s2
                  WHERE s2.is_active = TRUE AND (s2.hire_date IS NULL OR s2.hire_date <= pc.end_date) {eligible_loc}) AS eligible_count
         FROM payroll_cycles pc
         {year_where}
         ORDER BY pc.period_year DESC, pc.period_month DESC
     """, tuple(params) if params else None, fetch=True) or []
+    _empty_totals = {'calculated_count': 0, 'total_gross_pay': 0.0, 'total_net_pay': 0.0}
+    raw = [{**c, **cycle_totals.get(c['id'], _empty_totals)} for c in raw]
 
     result = []
     for c in raw:
@@ -524,23 +991,36 @@ def get_payroll_stats(location_filter='', period='this_month'):
         stats['payroll_expense_range_label'] = label
         stats['payroll_expense_period'] = period
 
-        current = execute_query_one(f"""
-            SELECT COALESCE(SUM(pe.net_pay), 0) as total FROM payroll_entries pe
+        current_rows = execute_query(f"""
+            SELECT pe.id AS entry_id, pe.staff_id, pe.employee_type_id, pe.leave_dates, pe.deductions, pe.net_pay,
+                   pc.id AS cycle_id, pc.start_date, pc.end_date
+            FROM payroll_entries pe
             JOIN payroll_cycles pc ON pe.payroll_cycle_id = pc.id
             LEFT JOIN staff s ON s.id = pe.staff_id
             WHERE pc.end_date >= %s AND pc.end_date <= %s
               AND pe.total_days IS NOT NULL {pe_loc_clause}
-        """, tuple([cur_from, cur_to] + ([location_filter] if location_filter else [])))
-        current_val = float(current['total']) if current else 0.0
+        """, tuple([cur_from, cur_to] + ([location_filter] if location_filter else [])), fetch=True) or []
+        # Self-heal each entry before summing (see _resync_entry_leave) — this
+        # KPI reads gross/net pay straight from payroll_entries same as the
+        # Cycle Detail table did before that fix, so it needs the same
+        # protection against showing a stale total after leave is approved
+        # (or a conflict resolved) on an already-Saved entry.
+        for row in current_rows:
+            _resync_entry_leave(row, {'id': row['cycle_id'], 'start_date': row['start_date'], 'end_date': row['end_date']})
+        current_val = sum(float(row['net_pay'] or 0) for row in current_rows)
 
-        prior = execute_query_one(f"""
-            SELECT COALESCE(SUM(pe.net_pay), 0) as total FROM payroll_entries pe
+        prior_rows = execute_query(f"""
+            SELECT pe.id AS entry_id, pe.staff_id, pe.employee_type_id, pe.leave_dates, pe.deductions, pe.net_pay,
+                   pc.id AS cycle_id, pc.start_date, pc.end_date
+            FROM payroll_entries pe
             JOIN payroll_cycles pc ON pe.payroll_cycle_id = pc.id
             LEFT JOIN staff s ON s.id = pe.staff_id
             WHERE pc.end_date >= %s AND pc.end_date <= %s
               AND pe.total_days IS NOT NULL {pe_loc_clause}
-        """, tuple([prior_from, prior_to] + ([location_filter] if location_filter else [])))
-        prior_val = float(prior['total']) if prior else 0.0
+        """, tuple([prior_from, prior_to] + ([location_filter] if location_filter else [])), fetch=True) or []
+        for row in prior_rows:
+            _resync_entry_leave(row, {'id': row['cycle_id'], 'start_date': row['start_date'], 'end_date': row['end_date']})
+        prior_val = sum(float(row['net_pay'] or 0) for row in prior_rows)
 
         stats['payroll_expense_amount'] = current_val
         stats['payroll_expense_prior_amount'] = prior_val
@@ -596,9 +1076,11 @@ def expense_details():
     params = [cur_from, cur_to] + ([location_filter] if location_filter else [])
 
     employees = execute_query(f"""
-        SELECT s.id, s.employee_id, s.first_name, s.last_name,
+        SELECT s.id, pe.staff_id, pe.id AS entry_id, pe.employee_type_id, pe.leave_dates, pe.deductions,
+               s.employee_id, s.first_name, s.last_name,
                l.name AS location_name, d.name AS department_name,
-               pc.name AS cycle_name, pe.gross_pay, pe.deductions, pe.net_pay
+               pc.id AS cycle_id, pc.start_date, pc.end_date, pc.name AS cycle_name,
+               pe.gross_pay, pe.net_pay
         FROM payroll_entries pe
         JOIN payroll_cycles pc ON pe.payroll_cycle_id = pc.id
         JOIN staff s ON s.id = pe.staff_id
@@ -608,6 +1090,10 @@ def expense_details():
           AND pe.total_days IS NOT NULL {loc_clause}
         ORDER BY l.name NULLS LAST, s.first_name, s.last_name
     """, tuple(params), fetch=True) or []
+    # Same self-heal as get_payroll_stats above — this table reads
+    # gross/net pay straight from payroll_entries too.
+    for e in employees:
+        _resync_entry_leave(e, {'id': e['cycle_id'], 'start_date': e['start_date'], 'end_date': e['end_date']})
 
     location_summary = {}
     for e in employees:
@@ -647,16 +1133,67 @@ def expense_details():
 def leave():
     """Leave management dashboard"""
     try:
-        # Get leave balances for all employees
+        # Get leave balances for all employees — ONE row per active employee
+        # (not per employee-per-leave-type; there's no per-type breakdown
+        # shown here anymore, so a type-level row would just be a silent
+        # duplicate). Still starts FROM staff (never FROM leave_balances
+        # itself) so every active employee shows up regardless of whether an
+        # allocation row exists yet for them.
+        #
+        # Used is now computed LIVE (Part 1) instead of read from
+        # leave_balances.used_days, which only ever changed when someone
+        # clicked "Update Balances" (recalculate_leave_balances) — a manual
+        # batch step. This CTE reproduces that exact same math
+        # (gross approved total_days minus the attendance-conflict
+        # adjustment, floored at 0, per staff+leave_type — see
+        # recalculate_leave_balances's docstring/comments for why the floor
+        # must happen per leave_type BEFORE summing across types, not after)
+        # but as a plain SELECT evaluated fresh on every page load, so
+        # approving/rejecting a request updates this instantly with no
+        # separate recalculation step, ever. Allocated still only comes from
+        # whatever leave_balances rows already exist (that parked 0.0 issue
+        # is unchanged) — only Used/Remaining are now truly live.
         leave_balances = execute_query("""
-            SELECT lb.*, s.first_name || ' ' || s.last_name as employee_name,
-                   lt.name as leave_type_name, lt.color
-            FROM leave_balances lb
-            JOIN staff s ON lb.staff_id = s.id
-            JOIN leave_types lt ON lb.leave_type_id = lt.id
-            WHERE s.is_active = TRUE AND lt.is_active = TRUE
-            ORDER BY s.last_name, s.first_name, lt.name
-        """, fetch=True)
+            WITH per_type_used AS (
+                SELECT lr.staff_id, lr.leave_type_id,
+                       GREATEST(
+                           COALESCE(SUM(lr.total_days), 0) - COALESCE((
+                               -- Half-day leave has been removed (whole days
+                               -- only): a legacy 'half_day' resolution row
+                               -- from before that removal no longer gets its
+                               -- own fractional adjustment — only a full
+                               -- 'worked' day is subtracted from Used.
+                               SELECT SUM(CASE WHEN c.pay_resolution = 'worked' THEN 1 ELSE 0 END)
+                               FROM attendance_leave_conflicts c
+                               JOIN leave_requests lr2 ON c.leave_request_id = lr2.id
+                               WHERE lr2.staff_id = lr.staff_id AND lr2.leave_type_id = lr.leave_type_id
+                                 AND lr2.status = 'approved'
+                           ), 0),
+                       0) AS used_days
+                FROM leave_requests lr
+                WHERE lr.status = 'approved'
+                GROUP BY lr.staff_id, lr.leave_type_id
+            ),
+            used_by_staff AS (
+                SELECT staff_id, SUM(used_days) AS used_days FROM per_type_used GROUP BY staff_id
+            ),
+            allocated_by_staff AS (
+                SELECT lb.staff_id, SUM(lb.allocated_days) AS allocated_days
+                FROM leave_balances lb
+                JOIN leave_types lt ON lb.leave_type_id = lt.id AND lt.is_active = TRUE
+                WHERE lb.year = %s
+                GROUP BY lb.staff_id
+            )
+            SELECT s.id AS staff_id, s.first_name || ' ' || s.last_name as employee_name,
+                   COALESCE(ab.allocated_days, 0) AS allocated_days,
+                   COALESCE(ub.used_days, 0) AS used_days,
+                   COALESCE(ab.allocated_days, 0) - COALESCE(ub.used_days, 0) AS remaining_days
+            FROM staff s
+            LEFT JOIN allocated_by_staff ab ON ab.staff_id = s.id
+            LEFT JOIN used_by_staff ub ON ub.staff_id = s.id
+            WHERE s.is_active = TRUE
+            ORDER BY s.last_name, s.first_name
+        """, (date.today().year,), fetch=True)
 
         # Get pending leave requests
         pending_requests = execute_query("""
@@ -679,16 +1216,90 @@ def leave():
               AND approved_at < date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
         """) or {'count': 0}
 
+        # All Leave Requests — every request regardless of status (Pending,
+        # Approved, Rejected), so a decision made from the Pending card above
+        # stays reviewable afterward instead of just disappearing. Filterable
+        # by employee/status/date range via plain GET query params, same
+        # pattern as Pay Calendars History's own Year/Location filters
+        # (templates/payroll/history.html) — a fresh page load per filter
+        # change, no AJAX needed for a table this size.
+        filter_employee_id = (request.args.get('employee_id') or '').strip()
+        filter_status = (request.args.get('status') or '').strip()
+        filter_date_from = (request.args.get('date_from') or '').strip()
+        filter_date_to = (request.args.get('date_to') or '').strip()
+
+        history_where = []
+        history_params = []
+        if filter_employee_id:
+            history_where.append('lr.staff_id = %s')
+            history_params.append(filter_employee_id)
+        if filter_status in ('pending', 'approved', 'rejected'):
+            history_where.append('lr.status = %s')
+            history_params.append(filter_status)
+        if filter_date_from:
+            history_where.append('lr.end_date >= %s')
+            history_params.append(filter_date_from)
+        if filter_date_to:
+            history_where.append('lr.start_date <= %s')
+            history_params.append(filter_date_to)
+        history_clause = ('WHERE ' + ' AND '.join(history_where)) if history_where else ''
+
+        all_leave_requests = execute_query(f"""
+            SELECT lr.*, s.first_name || ' ' || s.last_name as employee_name,
+                   lt.name as leave_type_name, lt.color,
+                   lr.approved_by as approved_by_name
+            FROM leave_requests lr
+            JOIN staff s ON lr.staff_id = s.id
+            JOIN leave_types lt ON lr.leave_type_id = lt.id
+            {history_clause}
+            ORDER BY lr.created_at DESC
+        """, tuple(history_params) if history_params else None, fetch=True) or []
+
+        # Every staff member who has ever submitted a request — not just
+        # active ones — so the Employee filter can still find history for
+        # someone no longer active, matching "what did I approve for X last
+        # month" even after they've left.
+        # SELECT DISTINCT on (id, name) already collapses one row per
+        # employee at the SQL level (id alone determines uniqueness here),
+        # but _dedupe_by_id is applied anyway as a display-level guarantee
+        # that's independent of the query shape — see its docstring.
+        leave_request_staff = _dedupe_by_id(execute_query("""
+            SELECT DISTINCT s.id, s.first_name || ' ' || s.last_name as name
+            FROM staff s
+            JOIN leave_requests lr ON lr.staff_id = s.id
+            ORDER BY name
+        """, fetch=True) or [])
+
+        history_filters = {
+            'employee_id': filter_employee_id, 'status': filter_status,
+            'date_from': filter_date_from, 'date_to': filter_date_to,
+        }
+
+        # Needs Review manual UI has been removed — a conflict (approved
+        # leave overlapping a day with real logged hours) now auto-resolves
+        # to pay_resolution='worked' the moment it's detected (see
+        # _detect_leave_attendance_conflicts below), so there's no longer a
+        # pending/unresolved state for this page to surface. The
+        # attendance_leave_conflicts row itself, and the underlying
+        # attendance_records/leave_requests data, are still written exactly
+        # as before — only the admin review step is gone.
+
         breadcrumbs = [_home_crumb(), {'label': 'Leave Management', 'url': None}]
         return render_template('payroll/leave/index.html',
                              leave_balances=leave_balances or [],
                              pending_requests=pending_requests or [],
-                             approved_this_month=int(approved_this_month['count']), breadcrumbs=breadcrumbs)
+                             approved_this_month=int(approved_this_month['count']),
+                             all_leave_requests=all_leave_requests,
+                             leave_request_staff=leave_request_staff,
+                             history_filters=history_filters,
+                             breadcrumbs=breadcrumbs)
 
     except Exception as e:
         flash(f'Error loading leave management: {str(e)}', 'error')
         breadcrumbs = [_home_crumb(), {'label': 'Leave Management', 'url': None}]
-        return render_template('payroll/leave/index.html', leave_balances=[], pending_requests=[], breadcrumbs=breadcrumbs)
+        return render_template('payroll/leave/index.html', leave_balances=[], pending_requests=[], breadcrumbs=breadcrumbs,
+                             all_leave_requests=[], leave_request_staff=[],
+                             history_filters={'employee_id': '', 'status': '', 'date_from': '', 'date_to': ''})
 
 @payroll_bp.route('/leave/request', methods=['GET', 'POST'])
 @login_required
@@ -709,6 +1320,17 @@ def leave_request():
             # Calculate total days
             start = datetime.strptime(start_date, '%Y-%m-%d').date()
             end = datetime.strptime(end_date, '%Y-%m-%d').date()
+
+            # Part 8: block if this range overlaps this SAME employee's
+            # already-approved leave — checked server-side regardless of
+            # the frontend (this route also needs its own safety net, not
+            # just portal.leave()'s). Pending/Rejected/Cancelled never
+            # block; a different employee's approved leave never blocks
+            # this one either — see _approved_leave_overlap_dates.
+            overlap_dates = _approved_leave_overlap_dates(staff_id, start, end)
+            if overlap_dates:
+                flash(_format_leave_overlap_error(overlap_dates), 'error')
+                return redirect(url_for('payroll.leave_request'))
 
             # Count business days (excluding weekends)
             total_days = 0
@@ -733,7 +1355,9 @@ def leave_request():
     # GET request - show form
     try:
         # Get staff list
-        staff = execute_query("SELECT id, first_name || ' ' || last_name as name FROM staff WHERE is_active = TRUE ORDER BY last_name, first_name", fetch=True)
+        staff = _dedupe_by_id(execute_query(
+            "SELECT id, first_name || ' ' || last_name as name FROM staff WHERE is_active = TRUE ORDER BY last_name, first_name",
+            fetch=True) or [])
 
         # Get leave types
         leave_types = execute_query("SELECT id, name, description FROM leave_types WHERE is_active = TRUE ORDER BY name", fetch=True)
@@ -747,24 +1371,200 @@ def leave_request():
         breadcrumbs = [_home_crumb(), _leave_crumb(), {'label': 'Request Leave', 'url': None}]
         return render_template('payroll/leave/request.html', staff=[], leave_types=[], breadcrumbs=breadcrumbs)
 
+def _current_reviewer_identity():
+    """Who to record in leave_requests.approved_by for the admin acting
+    right now — their real Google-account display name, falling back to
+    their login email if no name is on the session. Deliberately NOT
+    get_current_staff_id(): the acting admin isn't necessarily a staff
+    member, and that call auto-provisions a minimal staff record the
+    moment one doesn't exist — exactly what produced the EMP006/EMP007
+    fake-employee cleanup. approved_by is a plain TEXT column (see
+    database.py's init_leave_requests_reviewer_schema) specifically so no
+    staff record is ever required just to record who reviewed a request."""
+    return (session.get('user_name') or session.get('user_id') or '').strip() or None
+
+
+def _hours_worked_for_record(record, effective_now):
+    """Real worked hours for one attendance_records row — clock_out - clock_in
+    if closed out, or hours-so-far if it's still an open clock-in on today's
+    date (the exact same "in-progress" computation portal.py's own
+    attendance()/home() routes use, so a live conflict reads the same hours
+    everywhere). Returns 0 for a stale open clock-in on a past date (no real
+    duration to report until it's closed) — never negative.
+
+    Deliberately does NOT subtract break time (see _break_hours_for_date) —
+    this feeds _detect_leave_attendance_conflicts, which only needs to know
+    "were there any real worked hours at all that day", not the exact
+    pay-relevant total; the Attendance/Timesheet/Portal display figures are
+    what actually subtract breaks."""
+    if not record or not record['clock_in_time']:
+        return 0.0
+    if record['clock_out_time']:
+        return max(0.0, (record['clock_out_time'] - record['clock_in_time']).total_seconds() / 3600)
+    if record['record_date'] == effective_now.date():
+        return max(0.0, (effective_now - record['clock_in_time']).total_seconds() / 3600)
+    return 0.0
+
+
+def _break_hours_by_date(staff_id, period_start, period_end, effective_now):
+    """{date: hours} of On Break time (Part 6) within [period_start,
+    period_end] for one staff member — closed breaks count their full
+    duration; a still-open break (break_end IS NULL) counts up to
+    effective_now if it's today's date, same "in-progress" convention
+    _hours_worked_for_record uses for an open clock-in. Tracking-only, same
+    as all attendance data: never affects pay (see the Hourly pay-mode
+    formula's _worked_hours_by_date, which this deliberately does NOT feed
+    into — that formula is out of scope for this change and stays exactly
+    as it read attendance_records before breaks existed as a concept).
+    Used only to subtract break time out of the Working Hours figure shown
+    on the Attendance/Timesheet/Portal pages."""
+    rows = execute_query("""
+        SELECT record_date, break_start, break_end FROM attendance_breaks
+        WHERE staff_id = %s AND record_date BETWEEN %s AND %s
+    """, (staff_id, period_start, period_end), fetch=True) or []
+    totals = {}
+    today = effective_now.date()
+    for r in rows:
+        end = r['break_end'] or (effective_now if r['record_date'] == today else None)
+        if not end:
+            continue
+        hours = max(0.0, (end - r['break_start']).total_seconds() / 3600)
+        totals[r['record_date']] = totals.get(r['record_date'], 0.0) + hours
+    return totals
+
+
+def _current_break_open(staff_id, record_date):
+    """The open (break_end IS NULL) attendance_breaks row for this
+    staff+date, if any — "currently On Break" is exactly this being not
+    None."""
+    return execute_query_one(
+        "SELECT id, break_start FROM attendance_breaks WHERE staff_id = %s AND record_date = %s AND break_end IS NULL",
+        (staff_id, record_date))
+
+
+def _detect_leave_attendance_conflicts(staff_id, start_date, end_date, leave_request_id):
+    """Called right after a leave request is approved (approve_leave below).
+    For every date in [start_date, end_date] that ALREADY has real logged
+    hours (attendance_records.clock_in_time set, hours > 0), record a
+    conflict row instead of letting the leave approval silently overwrite
+    what actually happened that day — attendance_records and leave_requests
+    are both left completely untouched either way; this only ever ADDS a
+    row to attendance_leave_conflicts.
+
+    Auto-resolved to pay_resolution='worked' immediately on insert — there is
+    no more manual Needs Review step. This is exactly the same outcome an
+    unresolved conflict already defaulted to before (see
+    _effective_leave_dates's "'worked'/NULL both exclude it" rule), so this
+    is a no-op for pay math, just removing the admin action that used to be
+    required to reach it. `resolved_by`/`resolved_at` are stamped too, purely
+    for an audit trail of when/how this was decided.
+
+    On conflict (staff+date already has a row — e.g. an overlapping second
+    leave request, or an earlier admin resolution from before this change),
+    only leave_request_id is refreshed; pay_resolution is never touched here,
+    so a pre-existing 'leave'/'half_day' resolution from before this change
+    is never silently reset to 'worked'."""
+    effective_now = _effective_now()
+    records = execute_query("""
+        SELECT record_date, clock_in_time, clock_out_time FROM attendance_records
+        WHERE staff_id = %s AND record_date BETWEEN %s AND %s AND clock_in_time IS NOT NULL
+    """, (staff_id, start_date, end_date), fetch=True) or []
+
+    conflict_dates = []
+    for r in records:
+        if _hours_worked_for_record(r, effective_now) > 0:
+            conflict_dates.append(r['record_date'])
+
+    for conflict_date in conflict_dates:
+        execute_query("""
+            INSERT INTO attendance_leave_conflicts
+                (staff_id, conflict_date, leave_request_id, pay_resolution, resolved_by, resolved_at)
+            VALUES (%s, %s, %s, 'worked', 'system (auto-resolved)', CURRENT_TIMESTAMP)
+            ON CONFLICT (staff_id, conflict_date) DO UPDATE
+                SET leave_request_id = EXCLUDED.leave_request_id
+        """, (staff_id, conflict_date, leave_request_id))
+
+    return conflict_dates
+
+
+def _compute_applied_leave_start(start_date, end_date, conflict_dates):
+    """Part 5 — partial multi-day leave conflict resolution. Given the
+    dates already recorded as 'worked' conflicts (_detect_leave_attendance_
+    conflicts, called just before this), find the first date in
+    [start_date, end_date] with NO logged attendance and return it as the
+    applied start of the leave. Only a LEADING run of conflicting dates
+    trims the start — a conflict date elsewhere in the middle/end of the
+    range is still excluded from leave via its own attendance_leave_
+    conflicts row (the existing per-date mechanism, unchanged), but does
+    NOT further split the applied range; only the range's start moves.
+    Returns start_date unchanged (no adjustment) if start_date itself has
+    no conflict."""
+    conflict_date_set = set(conflict_dates)
+    d = start_date
+    while d in conflict_date_set and d <= end_date:
+        d += timedelta(days=1)
+    return d
+
+
 @payroll_bp.route('/leave/approve/<request_id>', methods=['POST'])
 @login_required
 def approve_leave(request_id):
-    """Approve leave request"""
+    """Approve leave request. Never overwrites attendance: any date in this
+    request's range that already has real logged hours is recorded as a
+    conflict (attendance_leave_conflicts) instead — see
+    _detect_leave_attendance_conflicts, which auto-resolves it to 'worked'
+    (a real payable day) immediately, no admin review needed. The leave
+    request itself is still approved as normal either way; the underlying
+    attendance record for that specific date is untouched."""
     try:
-        approved_by = get_current_staff_id()
+        # Reason is OPTIONAL for Approve (only Reject requires one) — see
+        # reject_leave below for the mandatory check.
+        comments = (request.form.get('comments') or '').strip() or None
 
-        if not approved_by:
-            flash('Your account is not linked to a staff record. Please contact an administrator.', 'error')
+        reviewer = _current_reviewer_identity()
+
+        if not reviewer:
+            flash('Could not identify your account. Please log in again.', 'error')
+            return redirect(url_for('payroll.leave'))
+
+        leave_request = execute_query_one(
+            "SELECT staff_id, start_date, end_date FROM leave_requests WHERE id = %s", (request_id,))
+        if not leave_request:
+            flash('Leave request not found.', 'error')
             return redirect(url_for('payroll.leave'))
 
         execute_query("""
             UPDATE leave_requests
-            SET status = 'approved', approved_by = %s, approved_at = CURRENT_TIMESTAMP
+            SET status = 'approved', approved_by = %s, approved_at = CURRENT_TIMESTAMP, comments = %s
             WHERE id = %s
-        """, (approved_by, request_id))
+        """, (reviewer, comments, request_id))
 
-        flash('Leave request approved!', 'success')
+        conflict_dates = _detect_leave_attendance_conflicts(
+            leave_request['staff_id'], leave_request['start_date'], leave_request['end_date'], request_id)
+
+        # Part 5: if the range's leading date(s) already had logged hours,
+        # the leave is applied starting from the first date with none —
+        # this is purely a display/Pay-Calculator concern (_effective_leave_
+        # dates/_approved_leave_request_dates read applied_start_date), no
+        # extra "needs review" step, fully automatic like the rest of this
+        # conflict resolution.
+        applied_start = _compute_applied_leave_start(
+            leave_request['start_date'], leave_request['end_date'], conflict_dates)
+        applied_start_to_store = applied_start if applied_start != leave_request['start_date'] else None
+        execute_query(
+            "UPDATE leave_requests SET applied_start_date = %s WHERE id = %s",
+            (applied_start_to_store, request_id))
+
+        if applied_start_to_store:
+            flash(f"Leave request approved! {leave_request['start_date'].strftime('%b %d, %Y')} through "
+                  f"{(applied_start_to_store - timedelta(days=1)).strftime('%b %d, %Y')} already had logged "
+                  f"attendance — counted as Worked for pay instead. Leave is applied starting "
+                  f"{applied_start_to_store.strftime('%b %d, %Y')}.", 'warning')
+        elif conflict_dates:
+            flash(f"Leave request approved! {len(conflict_dates)} date(s) already had logged attendance — "
+                  f"automatically counted as Worked for pay instead of being overwritten.", 'warning')
+        else:
+            flash('Leave request approved!', 'success')
 
     except Exception as e:
         flash(f'Error approving leave request: {str(e)}', 'error')
@@ -776,11 +1576,14 @@ def approve_leave(request_id):
 def reject_leave(request_id):
     """Reject leave request"""
     try:
-        comments = request.form.get('comments')
-        approved_by = get_current_staff_id()
+        comments = (request.form.get('comments') or '').strip()
+        if not comments:
+            return jsonify({'error': 'A reason is required to reject this leave request.'}), 400
 
-        if not approved_by:
-            flash('Your account is not linked to a staff record. Please contact an administrator.', 'error')
+        reviewer = _current_reviewer_identity()
+
+        if not reviewer:
+            flash('Could not identify your account. Please log in again.', 'error')
             return redirect(url_for('payroll.leave'))
 
         execute_query("""
@@ -788,7 +1591,7 @@ def reject_leave(request_id):
             SET status = 'rejected', approved_by = %s, approved_at = CURRENT_TIMESTAMP,
                 comments = %s
             WHERE id = %s
-        """, (approved_by, comments, request_id))
+        """, (reviewer, comments, request_id))
 
         flash('Leave request rejected!', 'success')
 
@@ -797,18 +1600,22 @@ def reject_leave(request_id):
 
     return redirect(url_for('payroll.leave'))
 
+
 @payroll_bp.route('/leave/history/<staff_id>')
 @login_required
 def leave_history(staff_id):
     """View leave history for a specific employee"""
     try:
-        # Get staff information
+        # Get staff information — no is_active filter: this page must stay
+        # reachable for an inactive employee too (e.g. via Employee
+        # Profile's own "Leave History" link, which shows both active and
+        # inactive staff with no such restriction).
         staff_info = execute_query_one("""
             SELECT s.*, d.name as department_name, l.name as location_name
             FROM staff s
             LEFT JOIN departments d ON s.department_id = d.id
             LEFT JOIN locations l ON s.location_id = l.id
-            WHERE s.id = %s AND s.is_active = TRUE
+            WHERE s.id = %s
         """, (staff_id,))
 
         if not staff_info:
@@ -818,11 +1625,7 @@ def leave_history(staff_id):
         # Get leave requests history
         leave_requests = execute_query("""
             SELECT lr.*, lt.name as leave_type_name, lt.color,
-                   CASE
-                       WHEN lr.approved_by IS NOT NULL THEN
-                           (SELECT first_name || ' ' || last_name FROM staff WHERE id = lr.approved_by)
-                       ELSE NULL
-                   END as approved_by_name
+                   lr.approved_by as approved_by_name
             FROM leave_requests lr
             JOIN leave_types lt ON lr.leave_type_id = lt.id
             WHERE lr.staff_id = %s
@@ -1283,11 +2086,15 @@ def update_leave_balance(staff_id):
                         WHERE staff_id = %s AND leave_type_id = %s
                     """, (allocated_days, staff_id, leave_type['id']))
                 else:
-                    # Create new balance
+                    # Create new balance. year is NOT NULL with no default —
+                    # pre-existing bug found while verifying the used_days
+                    # fix below: this INSERT always failed for any staff
+                    # member who never had a leave_balances row before,
+                    # regardless of leave/attendance conflicts.
                     execute_query("""
-                        INSERT INTO leave_balances (staff_id, leave_type_id, allocated_days, used_days, remaining_days)
-                        VALUES (%s, %s, %s, 0, %s)
-                    """, (staff_id, leave_type['id'], allocated_days, allocated_days))
+                        INSERT INTO leave_balances (staff_id, leave_type_id, year, allocated_days, used_days, remaining_days)
+                        VALUES (%s, %s, %s, %s, 0, %s)
+                    """, (staff_id, leave_type['id'], date.today().year, allocated_days, allocated_days))
 
                 updated_count += 1
 
@@ -1321,14 +2128,34 @@ def recalculate_leave_balances():
             for leave_type in leave_types:
                 leave_type_id = leave_type['id']
 
-                # Calculate used days from approved leave requests
-                used_days = execute_query_one("""
-                    SELECT COALESCE(SUM(total_days), 0) as used_days
-                    FROM leave_requests
-                    WHERE staff_id = %s AND leave_type_id = %s AND status = 'approved'
-                """, (staff_id, leave_type_id))
+                # Calculate used days from approved leave requests, minus any
+                # date within them that's resolved as Worked (-1) in
+                # attendance_leave_conflicts — otherwise a day the employee
+                # actually worked would still count against their leave
+                # balance just because the request covering it was approved
+                # before the conflict was caught. A conflict is now
+                # auto-resolved to 'worked' the moment it's detected (see
+                # _detect_leave_attendance_conflicts) rather than sitting
+                # unresolved pending manual admin review, so this subtracts
+                # essentially every conflict date automatically. Half-day
+                # leave has been removed (whole days only): a legacy
+                # 'half_day' resolution row no longer gets its own
+                # fractional adjustment.
+                used_days_row = execute_query_one("""
+                    SELECT COALESCE(SUM(lr.total_days), 0) as gross_used,
+                           COALESCE((
+                               SELECT SUM(CASE WHEN c.pay_resolution = 'worked' THEN 1 ELSE 0 END)
+                               FROM attendance_leave_conflicts c
+                               JOIN leave_requests lr2 ON c.leave_request_id = lr2.id
+                               WHERE lr2.staff_id = %s AND lr2.leave_type_id = %s AND lr2.status = 'approved'
+                           ), 0) as resolved_adjustment
+                    FROM leave_requests lr
+                    WHERE lr.staff_id = %s AND lr.leave_type_id = %s AND lr.status = 'approved'
+                """, (staff_id, leave_type_id, staff_id, leave_type_id))
 
-                used_days = used_days['used_days'] if used_days else 0
+                used_days = 0
+                if used_days_row:
+                    used_days = max(0, float(used_days_row['gross_used']) - float(used_days_row['resolved_adjustment']))
 
                 # Get current allocated days
                 current_balance = execute_query_one("""
@@ -1347,12 +2174,14 @@ def recalculate_leave_balances():
                         WHERE staff_id = %s AND leave_type_id = %s
                     """, (used_days, remaining_days, staff_id, leave_type_id))
                 else:
-                    # Only create balance if there are allocated days or used days
+                    # Only create balance if there are allocated days or used days.
+                    # year is NOT NULL with no default — see the identical fix/
+                    # note in update_leave_balance above.
                     if allocated_days > 0 or used_days > 0:
                         execute_query("""
-                            INSERT INTO leave_balances (staff_id, leave_type_id, allocated_days, used_days, remaining_days)
-                            VALUES (%s, %s, %s, %s, %s)
-                        """, (staff_id, leave_type_id, allocated_days, used_days, remaining_days))
+                            INSERT INTO leave_balances (staff_id, leave_type_id, year, allocated_days, used_days, remaining_days)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                        """, (staff_id, leave_type_id, date.today().year, allocated_days, used_days, remaining_days))
 
                 total_updated += 1
 
@@ -1438,7 +2267,7 @@ def leave_reports():
             writer.writerow(['Summary'])
             writer.writerow(['Total Requests', total_requests])
             writer.writerow(['Total Approved', total_approved])
-            writer.writerow(['Total Days Taken', f"{total_days:.1f}"])
+            writer.writerow(['Total Days Taken', f"{total_days:.0f}"])
             writer.writerow(['Approval Rate', f"{approval_rate:.2f}%"])
             writer.writerow([''])
 
@@ -1455,7 +2284,7 @@ def leave_reports():
                         usage['leave_type_name'],
                         total_req,
                         approved_req,
-                        f"{days_taken:.1f}",
+                        f"{days_taken:.0f}",
                         f"{avg_days:.1f}",
                         f"{rate:.2f}"
                     ])
@@ -1473,7 +2302,7 @@ def leave_reports():
                         month['month_name'],
                         total_req,
                         approved_req,
-                        f"{days_taken:.1f}",
+                        f"{days_taken:.0f}",
                         f"{rate:.2f}"
                     ])
             writer.writerow([''])
@@ -1486,7 +2315,7 @@ def leave_reports():
                         dept['department_name'],
                         dept['total_requests'] or 0,
                         dept['approved_requests'] or 0,
-                        f"{(dept['total_days_taken'] or 0):.1f}"
+                        f"{(dept['total_days_taken'] or 0):.0f}"
                     ])
 
             output.seek(0)
@@ -1706,12 +2535,14 @@ def _load_cycle_view_data(cycle_id, location_filter=None):
 
     entries = execute_query(f"""
         SELECT s.id AS staff_id, s.first_name, s.last_name, s.employee_id, s.is_active,
+               COALESCE(pov.pay_mode, 'monthly') AS pay_mode,
                d.name AS department_name, pos.title AS position_title,
                l.name AS location_name,
-               pe.id AS entry_id, pe.total_days, pe.leave_days, pe.payable_days,
+               pe.id AS entry_id, pe.employee_type_id, pe.total_days, pe.leave_days, pe.payable_days,
                pe.per_day_rate, pe.gross_pay, pe.net_pay, pe.deductions, pe.status,
-               pe.total_working_hours
+               pe.total_working_hours, pe.leave_dates
         FROM staff s
+        LEFT JOIN payroll_profile_overrides pov ON pov.staff_id = s.id
         LEFT JOIN departments d ON s.department_id = d.id
         LEFT JOIN positions pos ON s.position_id = pos.id
         LEFT JOIN locations l ON s.location_id = l.id
@@ -1723,6 +2554,15 @@ def _load_cycle_view_data(cycle_id, location_filter=None):
     # Stable sort: pending (entry_id IS NULL) first, then saved — alphabetical
     # order from the query above is preserved within each group.
     entries = sorted(entries, key=lambda e: e['entry_id'] is not None)
+
+    # Self-heal: correct any Saved entry whose Leave Days has drifted from
+    # current source data (a leave request approved, or a conflict
+    # resolved, AFTER this entry was last Saved) — see _resync_entry_leave.
+    # This is what makes the Pay Calendar table reflect newly-approved
+    # leave immediately, with no need to reopen and re-save the Pay
+    # Calculator by hand.
+    for e in entries:
+        _resync_entry_leave(e, cycle)
 
     # Two per-employee states only: Pending (no entry) or Saved (has an
     # entry — regardless of whatever status value is stored on it; legacy
@@ -1853,15 +2693,20 @@ def employee_profile(staff_id):
     # COALESCE(override, staff-value) so the profile always shows Payroll's
     # corrected value if one was set, live staff data otherwise — and Save
     # from this page only ever writes to payroll_profile_overrides, never
-    # to the staff table itself.
+    # to the staff table itself. ifsc_code is the one exception: once an
+    # override row exists, it's used as-is (CASE on pov.staff_id IS NULL)
+    # so an intentionally-cleared IFSC stays blank instead of falling back
+    # to staff.ifsc_code — see save_profile_override()'s docstring.
     staff = execute_query_one("""
         SELECT s.*,
                COALESCE(pov.salary, s.monthly_salary, s.salary) AS effective_salary,
                COALESCE(pov.phone, s.phone) AS phone,
                COALESCE(pov.email, s.email) AS email,
                COALESCE(pov.bank_account_number, s.bank_account_number) AS bank_account_number,
-               COALESCE(pov.ifsc_code, s.ifsc_code) AS ifsc_code,
+               CASE WHEN pov.staff_id IS NULL THEN s.ifsc_code ELSE pov.ifsc_code END AS ifsc_code,
                COALESCE(pov.bank_name, s.bank_name) AS bank_name,
+               COALESCE(pov.pay_mode, 'monthly') AS pay_mode,
+               pov.hourly_rate AS hourly_rate,
                d.name AS department_name, pos.title AS position_title,
                l.name AS location_name
         FROM staff s
@@ -1885,6 +2730,13 @@ def employee_profile(staff_id):
         WHERE pe.staff_id = %s AND pe.total_days IS NOT NULL
         ORDER BY pc.start_date DESC
     """, (staff_id,), fetch=True) or []
+
+    # Self-heal each entry the same way the Cycle Detail table does (see
+    # _resync_entry_leave) so Payment History never shows a Leave
+    # Days/Payable Days/Pay figure that's gone stale relative to current
+    # leave/attendance data — "no locking, always editable" applies here too.
+    for h in history:
+        _resync_entry_leave(h, {'id': h['payroll_cycle_id'], 'start_date': h['start_date'], 'end_date': h['end_date']})
 
     # Back restores whatever state the user actually came from: if opened
     # from a Pay Calendar's employee table (?from_cycle=<id> on the link),
@@ -1932,9 +2784,9 @@ def employee_profile(staff_id):
 PHONE_DIGITS_RE = re.compile(r'^[0-9]*$')
 PROFILE_EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 PROFILE_IFSC_RE = re.compile(r'^[A-Z]{4}0[A-Z0-9]{6}$')
-# Digits only — deliberately no length bound (account number length varies
-# by bank), matching the client-side filter in employee_profile.html.
-PROFILE_BANK_ACCOUNT_RE = re.compile(r'^[0-9]+$')
+# Digits only, 9-18 characters — the standard tolerant range for Indian
+# bank account numbers (varies by bank, so not a stricter per-bank rule).
+PROFILE_BANK_ACCOUNT_RE = re.compile(r'^[0-9]{9,18}$')
 # Letters and spaces only (multi-word bank names like "State Bank of India").
 PROFILE_BANK_NAME_RE = re.compile(r'^[A-Za-z ]+$')
 
@@ -1942,13 +2794,35 @@ PROFILE_BANK_NAME_RE = re.compile(r'^[A-Za-z ]+$')
 @payroll_bp.route('/staff/<staff_id>/profile-override', methods=['POST'])
 @login_required
 def save_profile_override(staff_id):
-    """Unified Edit/Save for the Employee Profile's Contact, Bank, and
-    Salary fields — writes ONLY to payroll_profile_overrides, never to the
-    staff table. This is a deliberate, confirmed design: Payroll keeps its
-    own corrected view of these fields (used everywhere Payroll displays or
-    calculates with them, via COALESCE(override, staff-value)) without ever
-    touching Staff's own record. Every field is optional — leaving one
-    blank clears that override, falling back to the live staff value."""
+    """Unified Edit/Save for the Employee Profile's Contact, Bank, Salary,
+    and Pay Mode fields — writes ONLY to payroll_profile_overrides, never to
+    the staff table. This is a deliberate, confirmed design: Payroll keeps
+    its own corrected view of these fields (used everywhere Payroll
+    displays or calculates with them, via COALESCE(override, staff-value))
+    without ever touching Staff's own record. Phone/email/bank name/salary
+    stay optional — leaving one blank clears that override, falling back to
+    the live staff value. Bank Account Number and IFSC Code are the
+    EXCEPTION on two fronts (Part 2): both are now mandatory — save is
+    blocked if either is empty — and once an override row exists for this
+    staff member, ifsc_code (specifically) is authoritative as-is rather
+    than falling back to staff.ifsc_code (a previously reported bug —
+    clearing IFSC and saving silently "restored" the old value because
+    COALESCE(pov.ifsc_code, s.ifsc_code) treated a cleared override the same
+    as a never-set one; now moot in practice since IFSC can no longer be
+    saved blank at all, but the CASE is kept for defense in depth). See
+    employee_profile()/save_profile_override()'s re-read/
+    calculate_salary_form()'s SELECTs, which all use a CASE on
+    `pov.staff_id IS NULL` (no override row at all) instead of COALESCE for
+    this one column.
+
+    pay_mode/hourly_rate are a SEPARATE relocation from Staff's own
+    pay_mode/hourly_rate columns (routes/staff.py, still off-limits and
+    left completely untouched) — this is Payroll's own independent copy,
+    defaulting new employees to 'monthly' (never reading staff.pay_mode/
+    staff.hourly_rate anywhere in this file going forward). hourly_rate has
+    no COALESCE-to-staff fallback at all (unlike Salary) — it's Payroll-only
+    from day one for every employee, since staff.hourly_rate is a
+    completely different, disconnected value now."""
     staff = execute_query_one("SELECT id FROM staff WHERE id = %s", (staff_id,))
     if not staff:
         return jsonify({'success': False, 'message': 'Employee not found'}), 404
@@ -1959,6 +2833,10 @@ def save_profile_override(staff_id):
     ifsc_code = (request.form.get('ifsc_code') or '').strip().upper()
     bank_name = (request.form.get('bank_name') or '').strip()
     salary_raw = (request.form.get('salary') or '').strip()
+    pay_mode = (request.form.get('pay_mode') or 'monthly').strip().lower()
+    if pay_mode not in ('monthly', 'hourly'):
+        pay_mode = 'monthly'
+    hourly_rate_raw = (request.form.get('hourly_rate') or '').strip()
 
     errors = {}
     if phone:
@@ -1973,11 +2851,23 @@ def save_profile_override(staff_id):
             errors['phone'] = f"Phone number must be 10 digits — you've entered {len(phone)}."
     if email and not PROFILE_EMAIL_RE.match(email):
         errors['email'] = 'Enter a valid email address.'
-    if bank_account_number and not PROFILE_BANK_ACCOUNT_RE.match(bank_account_number):
-        errors['bank_account_number'] = 'Bank account number can only contain numbers.'
-    if ifsc_code and not PROFILE_IFSC_RE.match(ifsc_code):
+    # Bank Account Number, IFSC Code and Bank Name are mandatory in Payroll's corrected
+    # view (Part 2) — unlike phone/email/bank name/salary, which stay
+    # optional. This is Payroll's own requirement, enforced only on this
+    # form/table; it has no effect on (and isn't enforced anywhere near)
+    # the Staff module's own bank fields.
+    if not bank_account_number:
+        errors['bank_account_number'] = 'Bank Account Number is required.'
+    elif not PROFILE_BANK_ACCOUNT_RE.match(bank_account_number):
+        errors['bank_account_number'] = 'Bank account number must be 9-18 digits, numbers only.'
+    if not ifsc_code:
+        errors['ifsc_code'] = 'IFSC Code is required.'
+    elif not PROFILE_IFSC_RE.match(ifsc_code):
         errors['ifsc_code'] = 'IFSC Code must be in a valid format (e.g. SBIN0005814).'
-    if bank_name and not PROFILE_BANK_NAME_RE.match(bank_name):
+    bank_name = ' '.join(bank_name.split())  # trim + collapse repeated spaces
+    if not bank_name:
+        errors['bank_name'] = 'Bank Name is required.'
+    elif not PROFILE_BANK_NAME_RE.match(bank_name):
         errors['bank_name'] = 'Bank name can only contain letters.'
     salary = None
     if salary_raw:
@@ -1987,6 +2877,27 @@ def save_profile_override(staff_id):
                 errors['salary'] = 'Salary must be a positive number.'
         except ValueError:
             errors['salary'] = 'Salary must be a valid number.'
+
+    hourly_rate = None
+    if pay_mode == 'hourly':
+        if not hourly_rate_raw:
+            errors['hourly_rate'] = 'Hourly Rate is required for an Hourly pay mode employee.'
+        else:
+            try:
+                hourly_rate = float(hourly_rate_raw)
+                if hourly_rate <= 0:
+                    errors['hourly_rate'] = 'Hourly Rate must be a positive number.'
+            except ValueError:
+                errors['hourly_rate'] = 'Hourly Rate must be a valid number.'
+    elif hourly_rate_raw:
+        # Monthly mode: an Hourly Rate typed in but not currently active is
+        # still kept (not discarded) so switching back to Hourly later
+        # doesn't lose it — same "field stays stored, just unused in
+        # calculation while inactive" rule the task specified for Salary.
+        try:
+            hourly_rate = float(hourly_rate_raw)
+        except ValueError:
+            hourly_rate = None
 
     if errors:
         return jsonify({'success': False, 'errors': errors, 'message': 'Please fix the highlighted fields.'}), 400
@@ -2002,15 +2913,17 @@ def save_profile_override(staff_id):
     try:
         execute_query("""
             INSERT INTO payroll_profile_overrides
-                (staff_id, phone, email, bank_account_number, ifsc_code, bank_name, salary, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                (staff_id, phone, email, bank_account_number, ifsc_code, bank_name, salary,
+                 pay_mode, hourly_rate, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
             ON CONFLICT (staff_id) DO UPDATE SET
                 phone = EXCLUDED.phone, email = EXCLUDED.email,
                 bank_account_number = EXCLUDED.bank_account_number, ifsc_code = EXCLUDED.ifsc_code,
                 bank_name = EXCLUDED.bank_name, salary = EXCLUDED.salary,
+                pay_mode = EXCLUDED.pay_mode, hourly_rate = EXCLUDED.hourly_rate,
                 updated_at = CURRENT_TIMESTAMP
         """, (staff_id, phone or None, email or None, bank_account_number or None,
-              ifsc_code or None, bank_name or None, salary))
+              ifsc_code or None, bank_name or None, salary, pay_mode, hourly_rate))
     except Exception as e:
         print(f"[payroll.save_profile_override] failed to save profile override for staff {staff_id}: {e}")
         return jsonify({'success': False, 'message': 'A server error occurred while saving. Please try again.'}), 500
@@ -2024,9 +2937,11 @@ def save_profile_override(staff_id):
         SELECT COALESCE(pov.phone, s.phone) AS phone,
                COALESCE(pov.email, s.email) AS email,
                COALESCE(pov.bank_account_number, s.bank_account_number) AS bank_account_number,
-               COALESCE(pov.ifsc_code, s.ifsc_code) AS ifsc_code,
+               CASE WHEN pov.staff_id IS NULL THEN s.ifsc_code ELSE pov.ifsc_code END AS ifsc_code,
                COALESCE(pov.bank_name, s.bank_name) AS bank_name,
-               COALESCE(pov.salary, s.monthly_salary, s.salary) AS effective_salary
+               COALESCE(pov.salary, s.monthly_salary, s.salary) AS effective_salary,
+               COALESCE(pov.pay_mode, 'monthly') AS pay_mode,
+               pov.hourly_rate AS hourly_rate
         FROM staff s
         LEFT JOIN payroll_profile_overrides pov ON pov.staff_id = s.id
         WHERE s.id = %s
@@ -2048,8 +2963,55 @@ def save_profile_override(staff_id):
             'ifsc_code': updated['ifsc_code'] or '',
             'bank_name': updated['bank_name'] or '',
             'effective_salary': float(updated['effective_salary']) if updated['effective_salary'] else None,
+            'pay_mode': updated['pay_mode'],
+            'hourly_rate': float(updated['hourly_rate']) if updated['hourly_rate'] else None,
         }
     })
+
+
+@payroll_bp.route('/staff/<staff_id>/pay-mode', methods=['POST'])
+@login_required
+def set_pay_mode(staff_id):
+    """Pay Mode-ONLY update — used by the Pay Calculator's own Monthly/
+    Hourly toggle so an admin can switch mode in-context and immediately
+    see the recalculated figure, without leaving the modal to visit
+    Employee Profile's full Contact/Bank/Salary/Pay Mode form
+    (save_profile_override above). Writes to the exact same
+    payroll_profile_overrides.pay_mode column that route writes, so Pay
+    Mode is a single setting shared by both surfaces — changing it here is
+    immediately what Employee Profile shows on its next load, and vice
+    versa; this is a real, persisted change, not a calculator-only preview.
+
+    Hourly Rate is deliberately NOT accepted here (policy reversal — it was
+    briefly settable inline from the Calculator, now reversed): it can only
+    be set/changed on Employee Profile (save_profile_override). Switching
+    to Hourly from the Calculator with no rate on file yet is still never
+    blocked — hourly_rate is simply left exactly as it already was (NULL,
+    if none is on file) — the Calculator instead shows the pay figure as
+    unavailable/pending until an admin sets a rate on Employee Profile."""
+    staff = execute_query_one("SELECT id FROM staff WHERE id = %s", (staff_id,))
+    if not staff:
+        return jsonify({'success': False, 'message': 'Employee not found'}), 404
+
+    pay_mode = (request.form.get('pay_mode') or '').strip().lower()
+    if pay_mode not in ('monthly', 'hourly'):
+        return jsonify({'success': False, 'message': 'Invalid pay mode'}), 400
+
+    try:
+        execute_query("""
+            INSERT INTO payroll_profile_overrides (staff_id, pay_mode, updated_at)
+            VALUES (%s, %s, CURRENT_TIMESTAMP)
+            ON CONFLICT (staff_id) DO UPDATE SET
+                pay_mode = EXCLUDED.pay_mode, updated_at = CURRENT_TIMESTAMP
+        """, (staff_id, pay_mode))
+    except Exception as e:
+        print(f"[payroll.set_pay_mode] failed to save pay mode for staff {staff_id}: {e}")
+        return jsonify({'success': False, 'message': 'A server error occurred while saving. Please try again.'}), 500
+
+    current = execute_query_one(
+        "SELECT hourly_rate FROM payroll_profile_overrides WHERE staff_id = %s", (staff_id,))
+    return jsonify({'success': True, 'pay_mode': pay_mode,
+                     'hourly_rate': float(current['hourly_rate']) if current and current['hourly_rate'] else None})
 
 
 @payroll_bp.route('/staff/<staff_id>/toggle-active', methods=['POST'])
@@ -2126,9 +3088,25 @@ def save_working_timings(staff_id):
 @login_required
 def calculate_salary_form(cycle_id, staff_id):
     """AJAX partial: employee basics + bank details, the Pay Calculator
-    (From/To dates default to the cycle's own dates but are editable),
-    and Payment History for one staff member within one payroll cycle."""
+    (period is always the cycle's own fixed dates), and Payment History for
+    one staff member within one payroll cycle. Leave Days is always
+    recomputed fresh here from current source data — there is no manual
+    override to pre-fill from anymore (see _effective_leave_dates).
+
+    origin_page/location/cycle_origin/hist_year/hist_location are optional,
+    purely pass-through state (mirroring _cycle_content.html's own View
+    link) — forwarded by openCalculator() in view.html/index.html whenever
+    it's known, and used only to build this partial's "View Employee
+    Profile" link so Employee Profile's existing back_url/breadcrumb chain
+    (_cycle_chain_crumbs) returns here correctly instead of a fixed
+    fallback. Never affects what's calculated."""
     try:
+        origin_page = (request.args.get('origin_page') or 'cycle_detail').strip()
+        location_filter = (request.args.get('location') or '').strip()
+        cycle_origin = (request.args.get('cycle_origin') or '').strip() or None
+        hist_year = (request.args.get('hist_year') or '').strip() or None
+        hist_location = (request.args.get('hist_location') or '').strip() or None
+
         cycle = execute_query_one("SELECT * FROM payroll_cycles WHERE id = %s", (cycle_id,))
         if not cycle:
             return '<div class="alert alert-danger">Payroll cycle not found</div>'
@@ -2136,8 +3114,10 @@ def calculate_salary_form(cycle_id, staff_id):
         staff = execute_query_one("""
             SELECT s.*, COALESCE(pov.salary, s.monthly_salary, s.salary) AS effective_salary,
                    COALESCE(pov.bank_account_number, s.bank_account_number) AS bank_account_number,
-                   COALESCE(pov.ifsc_code, s.ifsc_code) AS ifsc_code,
+                   CASE WHEN pov.staff_id IS NULL THEN s.ifsc_code ELSE pov.ifsc_code END AS ifsc_code,
                    COALESCE(pov.bank_name, s.bank_name) AS bank_name,
+                   COALESCE(pov.pay_mode, 'monthly') AS pay_mode,
+                   pov.hourly_rate AS hourly_rate,
                    d.name AS department_name, pos.title AS position_title,
                    l.name AS location_name
             FROM staff s
@@ -2163,21 +3143,36 @@ def calculate_salary_form(cycle_id, staff_id):
             WHERE pe.staff_id = %s AND pe.payroll_cycle_id != %s AND pe.total_days IS NOT NULL
             ORDER BY pc.start_date DESC
         """, (staff_id, cycle_id), fetch=True) or []
+        for h in history:
+            _resync_entry_leave(h, {'id': h['payroll_cycle_id'], 'start_date': h['start_date'], 'end_date': h['end_date']})
 
-        # Pre-fills the leave-dates picker with any date covered by an
-        # approved leave request OR marked On Leave via Attendance,
-        # merged with (never overwriting) whatever was already explicitly
-        # saved here — see _effective_leave_dates()'s docstring for the
-        # de-duplication rule. auto_filled_count > 0 drives a transparency
-        # note in the template so this is never a silent change.
-        effective_leave_dates, auto_filled_count = _effective_leave_dates(
-            staff_id, cycle['start_date'], cycle['end_date'],
-            saved_leave_dates=(existing['leave_dates'] if existing else None))
+        # Leave Days is always the CURRENT, live set of dates covered by an
+        # approved leave request or marked On Leave via Attendance (see
+        # _effective_leave_dates) — read-only in the UI, never a manual
+        # selection. Third return value (dates with a still-unresolved
+        # conflict) isn't surfaced here — every conflict is auto-resolved to
+        # 'worked' the instant it's detected now (see
+        # _detect_leave_attendance_conflicts), so this is always empty in
+        # practice; kept as a plain discard rather than changing
+        # _effective_leave_dates's signature.
+        effective_leave_dates, leave_day_count, _unresolved_conflict_dates = _effective_leave_dates(
+            staff_id, cycle['start_date'], cycle['end_date'])
+
+        # Hourly-mode-only: actual logged hours per date in the cycle's
+        # period, keyed to the same calendar the read-only Leave Days list
+        # shows — the modal's JS uses this to display Hours Worked, mirroring
+        # how Monthly's Payable Days is derived from the same source. Empty
+        # dict (harmless, unused) for a Monthly employee.
+        daily_worked_hours = _worked_hours_by_date(staff_id, cycle['start_date'], cycle['end_date']) \
+            if staff.get('pay_mode') == 'hourly' else {}
 
         return render_template('payroll/payroll_cycles/calculate_modal.html',
                              cycle=cycle, staff=staff, existing=existing, history=history,
                              effective_leave_dates=effective_leave_dates,
-                             auto_filled_count=auto_filled_count)
+                             leave_day_count=leave_day_count,
+                             daily_worked_hours=daily_worked_hours,
+                             origin_page=origin_page, location_filter=location_filter,
+                             cycle_origin=cycle_origin, hist_year=hist_year, hist_location=hist_location)
     except Exception as e:
         return f'<div class="alert alert-danger">Error loading calculator: {str(e)}</div>'
 
@@ -2186,14 +3181,21 @@ def calculate_salary_form(cycle_id, staff_id):
 @login_required
 def save_salary_calculation(cycle_id, staff_id):
     """Save (insert or update) the day-based salary calculation for one staff
-    member in one cycle. Total Days now comes from the submitted From/To
-    dates (editable in the Calculator, defaulting to the cycle's own dates),
-    not fixed to the cycle's dates. Half-day leave values and a real
-    deduction amount are both honoured in the math."""
+    member in one cycle. Total Days is always the cycle's own fixed period.
+    Leave Days is always recomputed server-side from current source data
+    (approved leave requests + Attendance auto-marks, minus anything
+    resolved as Worked) — per the policy reversal, the client no longer
+    sends leave dates at all, so there is no manual-override path left
+    anywhere in this route. Only Amount Taken is admin-entered."""
     try:
+        cycle = execute_query_one("SELECT * FROM payroll_cycles WHERE id = %s", (cycle_id,))
+        if not cycle:
+            return jsonify({'success': False, 'message': 'Payroll cycle not found'}), 404
+
         staff = execute_query_one("""
             SELECT COALESCE(pov.salary, s.monthly_salary, s.salary) AS effective_salary,
-                   s.standard_hours_per_day,
+                   s.standard_hours_per_day, s.hourly_paid_leave,
+                   COALESCE(pov.pay_mode, 'monthly') AS pay_mode, pov.hourly_rate AS hourly_rate,
                    s.work_start_time, s.work_end_time, s.work_break_minutes
             FROM staff s
             LEFT JOIN payroll_profile_overrides pov ON pov.staff_id = s.id
@@ -2205,41 +3207,16 @@ def save_salary_calculation(cycle_id, staff_id):
         # No locking: a Saved entry remains editable indefinitely, no matter
         # how much time has passed or whether the cycle's period has ended.
 
-        from_date_str = request.form.get('from_date')
-        to_date_str = request.form.get('to_date')
-        try:
-            from_date = datetime.strptime(from_date_str, '%Y-%m-%d').date()
-            to_date = datetime.strptime(to_date_str, '%Y-%m-%d').date()
-        except (TypeError, ValueError):
-            return jsonify({'success': False, 'message': 'Invalid From/To date'}), 400
-        if to_date < from_date:
-            return jsonify({'success': False, 'message': 'To date must be on or after From date'}), 400
+        # An Hourly employee with no Hourly Rate on file (only settable on
+        # Employee Profile now — see set_pay_mode) has no valid Pay figure
+        # to save at all: refuse rather than silently persisting Pay = 0,
+        # which would look like a real, calculated zero-pay entry instead
+        # of "not yet configured."
+        if staff.get('pay_mode') == 'hourly' and not staff.get('hourly_rate'):
+            return jsonify({'success': False,
+                             'message': 'No Hourly Rate is set for this employee. Set it on their Employee Profile before saving.'}), 400
 
-        # Leave dates come from the Pay Calculator's multi-date calendar as a
-        # JSON array of {date, half}. Leave Days Taken is derived from this
-        # (1.0 per full day + 0.5 per half day) rather than typed directly.
-        # Falls back to a plain leave_days number for any caller that doesn't
-        # send leave_dates (defensive — the current UI always sends it).
-        leave_dates_raw = request.form.get('leave_dates')
-        leave_dates = []
-        if leave_dates_raw:
-            try:
-                parsed = json.loads(leave_dates_raw)
-                for item in parsed:
-                    d = datetime.strptime(item['date'], '%Y-%m-%d').date()
-                    if from_date <= d <= to_date:
-                        leave_dates.append({'date': item['date'], 'half': bool(item.get('half'))})
-            except (ValueError, TypeError, KeyError):
-                return jsonify({'success': False, 'message': 'Invalid leave dates'}), 400
-            leave_dates.sort(key=lambda x: x['date'])
-            leave_days = sum(0.5 if d['half'] else 1.0 for d in leave_dates)
-        else:
-            try:
-                leave_days = float(request.form.get('leave_days', 0) or 0)
-            except ValueError:
-                leave_days = 0
-            if leave_days < 0:
-                leave_days = 0
+        leave_dates, _count, _unresolved = _effective_leave_dates(staff_id, cycle['start_date'], cycle['end_date'])
 
         try:
             deduction_amount = float(request.form.get('deduction_amount', 0) or 0)
@@ -2248,15 +3225,8 @@ def save_salary_calculation(cycle_id, staff_id):
         if deduction_amount < 0:
             deduction_amount = 0
 
-        total_days = (to_date - from_date).days + 1
-        payable_days = max(0, total_days - leave_days)
-        salary = float(staff['effective_salary']) if staff.get('effective_salary') else 0
-        per_day_rate = (salary / total_days) if salary and total_days else 0
-        gross_pay = round(payable_days * per_day_rate, 2)
-        net_pay = round(gross_pay - deduction_amount, 2)
-        # Reference-only figure — never enters the gross/net pay math above.
-        standard_hours = compute_standard_hours_per_day(staff)
-        total_working_hours = round(payable_days * standard_hours, 2)
+        figures = _compute_pay_figures(staff, staff_id, cycle['start_date'], cycle['end_date'],
+                                        leave_dates, deduction_amount)
 
         salaried_type = execute_query_one("SELECT id FROM employee_types WHERE code = 'FT_SALARIED'")
         if not salaried_type:
@@ -2264,41 +3234,32 @@ def save_salary_calculation(cycle_id, staff_id):
 
         # Every Save sets status='calculated' ("Saved") — the only two
         # states are Pending (no row) and Saved (this row), always editable.
-        execute_query("""
-            INSERT INTO payroll_entries
-                (staff_id, payroll_cycle_id, employee_type_id, total_days, leave_days,
-                 payable_days, per_day_rate, gross_pay, deductions, net_pay,
-                 total_working_hours, leave_dates, status, processed_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, 'calculated', CURRENT_TIMESTAMP)
-            ON CONFLICT (staff_id, payroll_cycle_id) DO UPDATE SET
-                total_days = EXCLUDED.total_days,
-                leave_days = EXCLUDED.leave_days,
-                payable_days = EXCLUDED.payable_days,
-                per_day_rate = EXCLUDED.per_day_rate,
-                gross_pay = EXCLUDED.gross_pay,
-                deductions = EXCLUDED.deductions,
-                net_pay = EXCLUDED.net_pay,
-                total_working_hours = EXCLUDED.total_working_hours,
-                leave_dates = EXCLUDED.leave_dates,
-                status = 'calculated',
-                processed_at = CURRENT_TIMESTAMP,
-                updated_at = CURRENT_TIMESTAMP
-        """, (staff_id, cycle_id, salaried_type['id'], total_days, leave_days,
-              payable_days, per_day_rate, gross_pay, deduction_amount, net_pay, total_working_hours,
-              json.dumps(leave_dates) if leave_dates else None))
+        # total_days/leave_days are always populated (both modes) so every
+        # existing "has a calculated entry" check across the app (cycle
+        # Pending/Saved counts, banners, Employee Profile, Payment History —
+        # all keyed on `total_days IS NOT NULL`) keeps working unchanged for
+        # Hourly rows too; payable_days/per_day_rate stay NULL for Hourly
+        # since they're specific to the day-based formula, and regular_hours/
+        # regular_pay (pre-existing, previously-unused hourly columns) carry
+        # the Hourly numbers instead. `pay_mode` snapshots which formula
+        # produced THIS row, independent of the employee's current setting.
+        _save_payroll_entry(staff_id, cycle_id, salaried_type['id'], leave_dates, deduction_amount, figures)
 
         return jsonify({
             'success': True,
             'message': 'Salary calculation saved.',
-            'total_days': total_days,
-            'leave_days': leave_days,
+            'pay_mode': figures['pay_mode'],
+            'total_days': figures['total_days'],
+            'leave_days': figures['leave_days'],
             'leave_dates': leave_dates,
-            'payable_days': payable_days,
-            'per_day_rate': round(per_day_rate, 2),
-            'gross_pay': gross_pay,
+            'payable_days': figures['payable_days'],
+            'per_day_rate': (round(figures['per_day_rate'], 2) if figures['per_day_rate'] is not None else None),
+            'total_hours': figures['total_hours'],
+            'hourly_rate': (float(staff['hourly_rate']) if figures['pay_mode'] == 'hourly' and staff.get('hourly_rate') else None),
+            'gross_pay': figures['gross_pay'],
             'deduction_amount': deduction_amount,
-            'net_pay': net_pay,
-            'total_working_hours': total_working_hours,
+            'net_pay': figures['net_pay'],
+            'total_working_hours': figures['total_working_hours'],
         })
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
@@ -2315,61 +3276,15 @@ def save_salary_calculation(cycle_id, staff_id):
 # only place attendance_leave_marks is read outside this section.
 # ---------------------------------------------------------------------------
 
-# =============================================================================
-# TEMPORARY DEV/TESTING TOOL — Date/Time Simulator
-# =============================================================================
-# Lets an admin fast-forward the Attendance subsystem's notion of "now" (date
-# AND time) for their own session only, so end-of-day auto-logic (auto-logout
-# at shift end, auto-mark On Leave — see attendance_jobs.py) can be exercised
-# instantly instead of waiting for real time to pass. Replaces the earlier
-# "Testing Mode" toggle, which only unlocked arbitrary-date editing and did
-# nothing for the auto-logic itself.
-#
-# Deliberately self-contained so it's a clean, low-risk deletion before
-# shipping to production — everything lives behind these two boundaries:
-#   1. Backend: this route + _effective_now(), both in this file. Every other
-#      attendance route calls _effective_now() instead of datetime.now()/
-#      date.today() directly, specifically so removal is a mechanical
-#      find-and-replace back to the real clock, then delete these two.
-#   2. Frontend: the "Date/Time Simulator" card + its banner + its <script>
-#      block in templates/payroll/attendance.html (search "DATETIME SIMULATOR").
-# =============================================================================
-
 def _effective_now():
-    """Real datetime.now(), unless an admin has an active Date/Time Simulator
-    override for this session (see attendance_datetime_simulator). Re-checks
-    the admin role here (not just at set-time) so a role downgrade mid-session
-    can't leave a stale non-admin session with the override still active."""
-    raw = session.get('payroll_sim_datetime')
-    if raw and current_user_role() == ROLE_ADMIN:
-        try:
-            return datetime.fromisoformat(raw)
-        except ValueError:
-            pass
+    """The current moment for every attendance/leave computation in this
+    file. Used instead of calling datetime.now() directly everywhere so
+    there's a single seam if a future testing tool needs to override it
+    again (the earlier Date/Time Simulator dev tool used this same hook —
+    removed per the "view-only attendance" change, but this function stays
+    since the underlying auto-logout/auto-On-Leave logic still needs a
+    concept of "now")."""
     return datetime.now()
-
-
-@payroll_bp.route('/attendance/datetime-simulator', methods=['POST'])
-@login_required
-def attendance_datetime_simulator():
-    """Set (or clear, with clear=true) the simulated "now" for this admin's
-    session. See the module note above for exactly what to remove when this
-    tool is no longer needed."""
-    if current_user_role() != ROLE_ADMIN:
-        return jsonify({'success': False, 'message': 'Admin only.'}), 403
-
-    if request.form.get('clear') == 'true':
-        session.pop('payroll_sim_datetime', None)
-        return jsonify({'success': True, 'active': False})
-
-    try:
-        simulated = datetime.strptime(request.form.get('datetime', ''), '%Y-%m-%dT%H:%M')
-    except ValueError:
-        return jsonify({'success': False, 'message': 'Invalid date/time.'}), 400
-
-    session['payroll_sim_datetime'] = simulated.isoformat()
-    return jsonify({'success': True, 'active': True,
-                     'simulated_display': simulated.strftime('%b %d, %Y %I:%M %p').replace(' 0', ' ')})
 
 
 @payroll_bp.route('/attendance')
@@ -2434,8 +3349,13 @@ def attendance():
     marked_by_staff = {str(m['staff_id']): m for m in leave_marks}
     approved_leave_staff_ids = {str(r['staff_id']) for r in (execute_query("""
         SELECT staff_id FROM leave_requests
-        WHERE status = 'approved' AND start_date <= %s AND end_date >= %s
+        WHERE status = 'approved' AND COALESCE(applied_start_date, start_date) <= %s AND end_date >= %s
     """, (selected_date, selected_date), fetch=True) or [])}
+
+    open_break_rows = execute_query(
+        "SELECT staff_id FROM attendance_breaks WHERE record_date = %s AND break_end IS NULL",
+        (selected_date,), fetch=True) or []
+    on_break_staff_ids = {str(r['staff_id']) for r in open_break_rows}
 
     rows = []
     for s in staff_rows:
@@ -2456,11 +3376,17 @@ def attendance():
                 # sensible negative duration to show.
                 elapsed_seconds = (effective_now - log['clock_in_time']).total_seconds()
                 total_hours = round(max(0, elapsed_seconds) / 3600, 2)
+            # On Break time is tracking-only, same as all attendance data —
+            # subtracted here purely so the displayed Working Hours figure
+            # doesn't double-count time spent on break (Part 6).
+            break_total = _break_hours_by_date(sid, selected_date, selected_date, effective_now).get(selected_date, 0.0)
+            total_hours = round(max(0.0, total_hours - break_total), 2)
         mark = marked_by_staff.get(sid)
         rows.append({
             **s,
             'log': log,
             'total_hours': total_hours,
+            'on_break': sid in on_break_staff_ids,
             'on_leave_marked': mark is not None,
             'on_leave_auto': bool(mark and mark['is_auto']),
             'on_leave_approved': sid in approved_leave_staff_ids,
@@ -2468,9 +3394,6 @@ def attendance():
         })
 
     locations = execute_query("SELECT id, name FROM locations ORDER BY name", fetch=True) or []
-
-    is_admin = current_user_role() == ROLE_ADMIN
-    sim_raw = session.get('payroll_sim_datetime') if is_admin else None
 
     # The breadcrumb's "Payroll" segment is a direct, unconditional link to
     # Payroll home — not browser-history navigation. `home_pay_calendar`/
@@ -2492,11 +3415,8 @@ def attendance():
                             today=today, locations=locations, location_filter=location_filter,
                             prev_date=(selected_date - timedelta(days=1)).isoformat(),
                             next_date=(selected_date + timedelta(days=1)).isoformat(),
-                            is_admin=is_admin, back_url=back_url, breadcrumbs=breadcrumbs,
-                            home_pay_calendar=home_pay_calendar, home_expense_period=home_expense_period,
-                            sim_active=bool(sim_raw),
-                            sim_datetime_value=(sim_raw[:16] if sim_raw else effective_now.strftime('%Y-%m-%dT%H:%M')),
-                            sim_display=(effective_now.strftime('%b %d, %Y %I:%M %p').replace(' 0', ' ') if sim_raw else None))
+                            back_url=back_url, breadcrumbs=breadcrumbs,
+                            home_pay_calendar=home_pay_calendar, home_expense_period=home_expense_period)
 
 
 def _is_on_leave(staff_id, on_date):
@@ -2509,148 +3429,10 @@ def _is_on_leave(staff_id, on_date):
         return True
     if execute_query_one("""
         SELECT id FROM leave_requests WHERE staff_id = %s AND status = 'approved'
-          AND start_date <= %s AND end_date >= %s
+          AND COALESCE(applied_start_date, start_date) <= %s AND end_date >= %s
     """, (staff_id, on_date, on_date)):
         return True
     return False
-
-
-@payroll_bp.route('/attendance/<staff_id>/clock', methods=['POST'])
-@login_required
-def attendance_clock(staff_id):
-    """Toggle Log In / Log Out for one employee — ONE pair per day, not
-    multiple cycles (the earlier break-supporting multi-cycle design has
-    been reversed; see init_attendance_schema's consolidation step). Always
-    targets _effective_now() — the real current moment, unless an admin has
-    the Date/Time Simulator active for their session, in which case it's
-    exactly as if that simulated moment were real (both the date AND the
-    timestamp recorded).
-
-    Once a day has both a Log In and a Log Out, this route has nothing left
-    to do for that day — attendance_clear_log is the admin's "undo" if a
-    correction is needed (e.g. before switching that day to On Leave).
-
-    Mutually exclusive with On Leave (see _is_on_leave): starting a NEW Log
-    In is blocked while the employee is marked On Leave for the target date
-    — Logging Out of an already-open day is never blocked (lets an admin
-    close out a day even if a leave mark was somehow added afterward)."""
-    staff = execute_query_one("SELECT id FROM staff WHERE id = %s", (staff_id,))
-    if not staff:
-        return jsonify({'success': False, 'message': 'Employee not found'}), 404
-
-    now = _effective_now()
-    target_date = now.date()
-    existing = execute_query_one(
-        "SELECT id, clock_out_time FROM attendance_records WHERE staff_id = %s AND record_date = %s",
-        (staff_id, target_date))
-
-    if existing and existing['clock_out_time']:
-        return jsonify({'success': False, 'message': 'Already logged out for this day.'}), 400
-
-    if not existing and _is_on_leave(staff_id, target_date):
-        return jsonify({'success': False,
-                         'message': 'This employee is marked On Leave that day — Log In is disabled. Remove the On Leave mark first if this is a mistake.'}), 400
-
-    if existing:
-        execute_query(
-            "UPDATE attendance_records SET clock_out_time = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
-            (now, existing['id']))
-        status = 'out'
-    else:
-        execute_query(
-            "INSERT INTO attendance_records (staff_id, record_date, clock_in_time) VALUES (%s, %s, %s)",
-            (staff_id, target_date, now))
-        status = 'in'
-
-    total_hours = 0
-    if status == 'out':
-        row = execute_query_one(
-            "SELECT clock_in_time, clock_out_time FROM attendance_records WHERE staff_id = %s AND record_date = %s",
-            (staff_id, target_date))
-        total_hours = round((row['clock_out_time'] - row['clock_in_time']).total_seconds() / 3600, 2)
-
-    return jsonify({'success': True, 'status': status, 'time': now.strftime('%I:%M %p').lstrip('0'),
-                     'total_hours': total_hours})
-
-
-@payroll_bp.route('/attendance/<staff_id>/leave-mark', methods=['POST'])
-@login_required
-def attendance_leave_mark(staff_id):
-    """Toggle On Leave for one employee on a specific date.
-
-    CREATING a new mark is restricted to today only (per _effective_now() —
-    the real today, unless an admin has the Date/Time Simulator active) —
-    same rule as Clock In/Out (see attendance_clock); this prevents casual
-    backdating from the UI, which was a real bug in an earlier version.
-
-    REMOVING an existing mark is NEVER date-restricted — this is the
-    required override path for a wrongly auto-marked day (see
-    attendance_jobs.run_daily_attendance_checks): an admin must always be
-    able to look back at a past day's auto-generated On Leave mark and
-    correct it, exactly as much after the fact as needed, not just on the
-    day it happened. Whether the mark being removed was manual or
-    auto-generated (is_auto) makes no difference to this — both are
-    corrected the same way.
-
-    This DOES feed the Pay Calculator's Leave Days for the relevant Pay
-    Calendar period the next time it's opened — see _effective_leave_dates().
-
-    Mutually exclusive with Log In/Out: marking On Leave is blocked while a
-    Log In/Out record exists for that staff+date — an admin must clear it
-    first (attendance_clear_log) before marking the day On Leave."""
-    staff = execute_query_one("SELECT id FROM staff WHERE id = %s", (staff_id,))
-    if not staff:
-        return jsonify({'success': False, 'message': 'Employee not found'}), 404
-
-    try:
-        mark_date = datetime.strptime(request.form.get('date', ''), '%Y-%m-%d').date()
-    except ValueError:
-        return jsonify({'success': False, 'message': 'Invalid date.'}), 400
-
-    existing = execute_query_one(
-        "SELECT id FROM attendance_leave_marks WHERE staff_id = %s AND mark_date = %s",
-        (staff_id, mark_date))
-    if existing:
-        # Override path — always allowed, regardless of date.
-        execute_query("DELETE FROM attendance_leave_marks WHERE id = %s", (existing['id'],))
-        marked = False
-    else:
-        if mark_date != _effective_now().date():
-            return jsonify({'success': False,
-                             'message': 'On Leave is only editable for today.'}), 400
-        has_log = execute_query_one(
-            "SELECT id FROM attendance_records WHERE staff_id = %s AND record_date = %s LIMIT 1",
-            (staff_id, mark_date))
-        if has_log:
-            return jsonify({'success': False,
-                             'message': 'This employee has a Log In/Out record for this day — clear it first before marking On Leave.'}), 400
-        execute_query(
-            "INSERT INTO attendance_leave_marks (staff_id, mark_date, marked_by, is_auto) VALUES (%s, %s, %s, FALSE)",
-            (staff_id, mark_date, session.get('user_id')))
-        marked = True
-
-    return jsonify({'success': True, 'marked': marked})
-
-
-@payroll_bp.route('/attendance/<staff_id>/clear-log', methods=['POST'])
-@login_required
-def attendance_clear_log(staff_id):
-    """Delete the Log In/Out record for one employee on a specific date —
-    the admin-facing "undo" for a wrongly-logged day, which is what
-    re-enables marking that day On Leave (mutual exclusivity is enforced at
-    write-time in attendance_leave_mark, not just hidden in the UI)."""
-    staff = execute_query_one("SELECT id FROM staff WHERE id = %s", (staff_id,))
-    if not staff:
-        return jsonify({'success': False, 'message': 'Employee not found'}), 404
-
-    try:
-        clear_date = datetime.strptime(request.form.get('date', ''), '%Y-%m-%d').date()
-    except ValueError:
-        return jsonify({'success': False, 'message': 'Invalid date.'}), 400
-
-    execute_query("DELETE FROM attendance_records WHERE staff_id = %s AND record_date = %s",
-                  (staff_id, clear_date))
-    return jsonify({'success': True})
 
 
 @payroll_bp.route('/attendance/timesheet/<staff_id>')
@@ -2705,6 +3487,7 @@ def attendance_timesheet(staff_id):
     auto_leave_dates = {m['mark_date'] for m in leave_marks if m['is_auto']}
     leave_dates = set(_approved_leave_request_dates(staff_id, period_start, period_end)) | \
         set(_attendance_marked_leave_dates(staff_id, period_start, period_end))
+    break_hours_by_date = _break_hours_by_date(staff_id, period_start, period_end, effective_now)
 
     days = []
     d = period_start
@@ -2719,6 +3502,9 @@ def attendance_timesheet(staff_id):
             elif d == today:
                 elapsed_seconds = (effective_now - log['clock_in_time']).total_seconds()
                 day_hours = round(max(0, elapsed_seconds) / 3600, 2)
+            # On Break time is tracking-only — subtracted from the displayed
+            # figure, same as the Attendance page (Part 6).
+            day_hours = round(max(0.0, day_hours - break_hours_by_date.get(d, 0.0)), 2)
         is_leave = d.isoformat() in leave_dates
         total_month_hours += day_hours
         if is_leave:

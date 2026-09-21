@@ -40,16 +40,50 @@ def create_app():
         # CSRF protection
         'WTF_CSRF_ENABLED': True,
         'WTF_CSRF_SECRET_KEY': os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production'),
+
+        # Outbound email (OTP forgot-password for both the Employee Portal
+        # and Admin — routes/portal.py, routes/auth.py). Not configured yet
+        # in this environment: set these in .env for OTPs to actually send;
+        # until then, mail.send() will raise and the calling route catches
+        # it, logs the OTP server-side, and tells the user email delivery
+        # isn't configured rather than silently pretending to send it.
+        'MAIL_SERVER': os.getenv('SMTP_SERVER', ''),
+        'MAIL_PORT': int(os.getenv('SMTP_PORT', '587') or 587),
+        'MAIL_USE_TLS': os.getenv('SMTP_USE_TLS', 'True').lower() == 'true',
+        'MAIL_USERNAME': os.getenv('SMTP_USERNAME', ''),
+        'MAIL_PASSWORD': os.getenv('SMTP_PASSWORD', ''),
+        'MAIL_DEFAULT_SENDER': os.getenv('MAIL_DEFAULT_SENDER', os.getenv('SMTP_USERNAME', '')),
     })
+
+    from extensions import mail
+    mail.init_app(app)
 
     # Initialize security schema and permissions within app context
     from security import init_security_schema_and_seed, register_audit_hooks
-    from database import init_store_purchases_schema, init_attendance_schema, init_payroll_profile_overrides_schema
+    from database import (
+        init_store_purchases_schema, init_attendance_schema,
+        init_payroll_profile_overrides_schema, init_portal_auth_schema,
+        init_leave_requests_reviewer_schema, init_attendance_breaks_schema,
+        init_leave_requests_applied_range_schema, init_portal_password_reset_schema,
+        init_admin_password_schema, init_admin_password_reset_schema,
+        init_remove_half_day_leave_data, init_portal_password_encryption_schema,
+        init_password_migration_backup_schema,
+    )
     with app.app_context():
         init_security_schema_and_seed()
         init_store_purchases_schema()
         init_attendance_schema()
         init_payroll_profile_overrides_schema()
+        init_portal_auth_schema()
+        init_leave_requests_reviewer_schema()
+        init_attendance_breaks_schema()
+        init_leave_requests_applied_range_schema()
+        init_portal_password_reset_schema()
+        init_admin_password_schema()
+        init_admin_password_reset_schema()
+        init_remove_half_day_leave_data()
+        init_portal_password_encryption_schema()
+        init_password_migration_backup_schema()
 
     # Register blueprints
     from routes.auth import auth_bp
@@ -65,6 +99,7 @@ def create_app():
     from routes.inventory import inventory_bp
     from routes.users import users_bp
     from routes.machines import machines_bp, init_machines_schema, EIDLI_MACHINE_ID
+    from routes.portal import portal_bp
 
     # Role-based access control: lock management sections behind their module's
     # view permission. Must be attached before the blueprints are registered.
@@ -98,6 +133,14 @@ def create_app():
     app.register_blueprint(inventory_bp, url_prefix='/inventory')
     app.register_blueprint(users_bp, url_prefix='/users')
     app.register_blueprint(machines_bp, url_prefix='/machines')
+    # No module-permission guard here — the Employee Portal has its own
+    # per-route @portal_login_required check (routes/portal.py), which
+    # requires the real 'employee' role rather than a permission code (an
+    # employee's role deliberately carries an empty permission set — see
+    # security.role_permission_codes — so require_module_view would just
+    # deny them the same way it denies every other module, which is not
+    # what we want here: they SHOULD reach /portal/*, just nothing else).
+    app.register_blueprint(portal_bp, url_prefix='/portal')
 
     with app.app_context():
         init_machines_schema()
@@ -179,6 +222,8 @@ def create_app():
         'main.assetlinks', 'main.download_app', 'main.install_page',
         'auth.login', 'auth.google_auth', 'auth.google_callback',
         'auth.process_auth', 'auth.logout',
+        'auth.login_password', 'auth.forgot_password', 'auth.reset_password',
+        'auth.account_settings',
     }
 
     @app.before_request

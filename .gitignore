@@ -16,3 +16,12 @@ node_modules/
 
 # Database backups
 pos/backups/
+
+# Virtual environments
+venv/
+.venv/
+
+pos/old_rows.json
+pos/wal_staff.json
+pos/err.txt
+pos/out.txt

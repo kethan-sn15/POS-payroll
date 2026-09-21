@@ -101,7 +101,7 @@
         <div class="col-md-2 mb-3">
             <div class="card stats-card stats-card-info h-100">
                 <div class="card-body text-center">
-                    <div class="stats-value">{{ "%.1f"|format(stats.total_days_taken) }}</div>
+                    <div class="stats-value">{{ "%.0f"|format(stats.total_days_taken) }}</div>
                     <div class="stats-title">Days Taken</div>
                 </div>
             </div>
@@ -190,7 +190,7 @@
                                 <h6 class="mb-1">{{ request.leave_type_name }}</h6>
                                 <p class="mb-1 text-muted">
                                     {{ request.start_date.strftime('%m/%d/%Y') }} - {{ request.end_date.strftime('%m/%d/%Y') }}
-                                    ({{ "%.1f"|format(request.total_days) }} days)
+                                    ({{ "%.0f"|format(request.total_days) }} days)
                                 </p>
                                 <small class="text-muted">
                                     Status:
@@ -261,7 +261,7 @@
                                     </td>
                                     <td>{{ request.start_date.strftime('%m/%d/%Y') }}</td>
                                     <td>{{ request.end_date.strftime('%m/%d/%Y') }}</td>
-                                    <td>{{ "%.1f"|format(request.total_days) }}</td>
+                                    <td>{{ "%.0f"|format(request.total_days) }}</td>
                                     <td>
                                         <span class="badge bg-{{ 'success' if request.status == 'approved' else 'warning' if request.status == 'pending' else 'danger' if request.status == 'rejected' else 'secondary' }}">
                                             {{ request.status.title() }}

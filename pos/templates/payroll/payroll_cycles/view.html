@@ -7,20 +7,23 @@
 .status-badge-pending { background: #fde8e8; color: #b42318; font-weight: 700; }
 .status-badge-saved { background: var(--sns-primary-soft); color: var(--sns-primary-dark); font-weight: 700; }
 
-/* Single compact row: icon badge + month/status pill/summary. flex-wrap
-   keeps it from squeezing or overflowing on narrow widths. */
+/* Rebalanced into three sections (Month & Status | Total Employees |
+   Total Pay) spread evenly across the card's full width — see index.html's
+   identical rule for the full rationale (shared _cycle_content.html
+   markup, must stay visually consistent between the two pages). */
 .cycle-banner {
-    display: flex; align-items: center; gap: .9rem; flex-wrap: wrap;
+    display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; flex-wrap: wrap;
     border: 1px solid var(--sns-border); border-radius: 14px; background: var(--sns-surface);
-    padding: .85rem 1.25rem; margin-bottom: 1rem;
+    padding: .85rem 1.5rem; margin-bottom: 1rem;
 }
+.cycle-banner-primary { display: flex; align-items: center; gap: .9rem; min-width: 0; }
 .cycle-banner-icon {
     width: 2.5rem; height: 2.5rem; border-radius: 50%; flex-shrink: 0; font-size: 1.25rem;
     display: flex; align-items: center; justify-content: center;
 }
 .cycle-banner.pending .cycle-banner-icon { background: #fde8e8; color: #b42318; }
 .cycle-banner.saved .cycle-banner-icon { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
-.cycle-banner-main { flex: 1 1 15rem; min-width: 0; }
+.cycle-banner-main { min-width: 0; }
 .cycle-banner-heading { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
 .cycle-banner-month { font-weight: 700; font-size: 1.05rem; color: var(--sns-ink); }
 .cycle-banner-pill { display: inline-block; padding: .15rem .65rem; border-radius: 999px; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
@@ -32,10 +35,17 @@
    two must stay visually consistent). */
 .cycle-banner-daterange { font-size: .8rem; color: var(--sns-muted); font-weight: 400; }
 .cycle-banner-sep { color: var(--sns-muted); }
+.cycle-banner-stat-group { display: flex; align-items: center; gap: 1.1rem; flex-shrink: 0; }
+.cycle-banner-stat { text-align: center; }
+.cycle-banner-stat-label { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); }
+.cycle-banner-stat-value { font-size: 1.3rem; font-weight: 800; color: var(--sns-ink); line-height: 1.2; }
+.cycle-banner-stat-divider { width: 1px; align-self: stretch; background: var(--sns-border); }
 @media (max-width: 480px) {
     .cycle-banner-month { order: 0; }
     .cycle-banner-pill { order: 1; }
     .cycle-banner-daterange { order: 2; flex-basis: 100%; }
+    .cycle-banner-stat-group { flex-basis: calc(50% - .625rem); justify-content: flex-start; margin-top: .3rem; }
+    .cycle-banner-stat { text-align: left; }
 }
 
 /* Left-edge color accent — exact same technique as Orders' .stats-card
@@ -119,14 +129,28 @@ function setInnerHtmlAndRunScripts(container, html) {
     });
 }
 
-function openCalculator(cycleId, staffId, employeeName) {
+// originPage/locationFilter/cycleOrigin/histYear/histLocation are optional
+// pass-through state (same values _cycle_content.html's own "View" link
+// already carries) forwarded as query params so the calculator's own "View
+// Employee Profile" link (built server-side — see calculate_salary_form)
+// can send Employee Profile back to exactly this origin, not a fallback.
+function openCalculator(cycleId, staffId, employeeName, originPage, locationFilter, cycleOrigin, histYear, histLocation) {
     document.getElementById('calculatorModalLabel').innerHTML =
         '<i class="ri-money-rupee-circle-line icon me-2"></i>Pay Calculator — ' + employeeName;
     var body = document.getElementById('calculatorModalBody');
     body.innerHTML = '<div class="text-center py-4"><div class="spinner-border" role="status"><span class="visually-hidden">Loading...</span></div></div>';
     new bootstrap.Modal(document.getElementById('calculatorModal')).show();
 
-    fetch(`/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate`)
+    var params = new URLSearchParams();
+    if (originPage) params.set('origin_page', originPage);
+    if (locationFilter) params.set('location', locationFilter);
+    if (cycleOrigin) params.set('cycle_origin', cycleOrigin);
+    if (histYear) params.set('hist_year', histYear);
+    if (histLocation) params.set('hist_location', histLocation);
+    var qs = params.toString();
+    var url = `/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate` + (qs ? '?' + qs : '');
+
+    fetch(url)
         .then(function (r) { return r.text(); })
         .then(function (html) { setInnerHtmlAndRunScripts(body, html); })
         .catch(function (err) {

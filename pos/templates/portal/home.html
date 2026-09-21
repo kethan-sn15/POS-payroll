@@ -1,0 +1,121 @@
+{% extends "portal/_base.html" %}
+
+{% block title %}Home{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+    <h1 class="h2 mb-1">Hi, {{ staff.first_name }}</h1>
+    <p class="text-muted mb-0">{{ staff.employee_id }} · {{ staff.position_title or 'No position' }} · {{ staff.location_name or 'No location' }}</p>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-12 col-md-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="text-muted small text-uppercase fw-bold mb-2">Today</div>
+                {% if today_is_conflict %}
+                {# Real logged hours AND an approved leave for today both stand —
+                   neither is silently overwritten (see routes/portal.py's
+                   today_is_conflict). Log Out stays enabled below (the "Go to
+                   My Attendance" link), never a disabled "On Leave" state. #}
+                <div class="fs-5 fw-bold" style="color: var(--sns-primary-dark);"><i class="ri-time-line icon me-1"></i>Logged {{ today_hours|hrs_min }}{{ ' so far' if not log.clock_out_time else '' }}</div>
+                <div class="small" style="color:#6b4e0f;"><i class="ri-calendar-close-line icon me-1"></i>Leave approved for today</div>
+                {% elif on_leave_today %}
+                <div class="fs-5 fw-bold" style="color:#6b4e0f;"><i class="ri-calendar-close-line icon me-1"></i>On Leave</div>
+                {% elif log and log.clock_out_time %}
+                <div class="fs-5 fw-bold text-muted"><i class="ri-checkbox-circle-line icon me-1"></i>Logged Out</div>
+                {% elif on_break_today %}
+                <div class="fs-5 fw-bold" style="color:#1d4ed8;"><i class="ri-cup-line icon me-1"></i>On Break</div>
+                {% elif log %}
+                <div class="fs-5 fw-bold" style="color: var(--sns-primary-dark);"><i class="ri-time-line icon me-1"></i>Logged In</div>
+                {% else %}
+                <div class="fs-5 fw-bold text-muted"><i class="ri-close-circle-line icon me-1"></i>Not Logged In</div>
+                {% endif %}
+                <div class="d-flex gap-2 mt-3 flex-wrap">
+                    <a href="{{ url_for('portal.attendance') }}" class="btn btn-primary btn-sm">
+                        <i class="ri-time-line icon me-1"></i>Go to My Attendance
+                    </a>
+                    {% if log and not log.clock_out_time %}
+                        {% if on_break_today %}
+                        <form method="POST" action="{{ url_for('portal.break_end') }}" class="d-inline">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="ri-play-circle-line icon me-1"></i>End Break</button>
+                        </form>
+                        {% else %}
+                        <form method="POST" action="{{ url_for('portal.break_start') }}" class="d-inline">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="ri-cup-line icon me-1"></i>Start Break</button>
+                        </form>
+                        {% endif %}
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-md-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="text-muted small text-uppercase fw-bold mb-2">Leave Requests</div>
+                <div class="fs-5 fw-bold">{{ pending_leave_count }} Pending</div>
+                <a href="{{ url_for('portal.leave') }}" class="btn btn-outline-primary btn-sm mt-3">
+                    <i class="ri-calendar-event-line icon me-1"></i>Request Leave
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-12 col-md-5">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="text-muted small text-uppercase fw-bold mb-2">This Week</div>
+                <div class="d-flex gap-4">
+                    <div>
+                        <div class="fs-4 fw-bold">{{ week_days_worked }}</div>
+                        <div class="text-muted small">Days Worked</div>
+                    </div>
+                    <div>
+                        <div class="fs-4 fw-bold">{{ week_total_hours|hrs_min }}</div>
+                        <div class="text-muted small">Total Hours</div>
+                    </div>
+                </div>
+                <a href="{{ url_for('portal.attendance') }}" class="btn btn-outline-primary btn-sm mt-3">
+                    <i class="ri-history-line icon me-1"></i>View Full History
+                </a>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-md-7">
+        <div class="card h-100">
+            <div class="card-header"><h2 class="h6 mb-0"><i class="ri-list-check-2 icon me-2"></i>Recent Leave Requests</h2></div>
+            <div class="card-body p-0 d-flex flex-column">
+                {% if recent_leave_requests %}
+                <div class="list-group list-group-flush">
+                    {% for r in recent_leave_requests %}
+                    <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                        <div>
+                            <span class="badge me-2" style="background:{{ r.color or '#e7f3ee' }}22; color:{{ r.color or 'var(--sns-primary-dark)' }};">{{ r.leave_type_name }}</span>
+                            <span class="small">{{ r.start_date.strftime('%b %d') }} – {{ r.end_date.strftime('%b %d, %Y') }}</span>
+                        </div>
+                        {% if r.status == 'approved' %}
+                        <span class="badge" style="background: var(--sns-primary-soft); color: var(--sns-primary-dark);">Approved</span>
+                        {% elif r.status == 'rejected' %}
+                        <span class="badge bg-danger">Rejected</span>
+                        {% else %}
+                        <span class="badge" style="background:#fdf2e3; color:#6b4e0f;">Pending</span>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="p-3 border-top mt-auto">
+                    <a href="{{ url_for('portal.leave') }}" class="small">View all requests &rarr;</a>
+                </div>
+                {% else %}
+                <div class="text-center text-muted py-4 my-auto">
+                    <p class="mb-0 small">No leave requests yet.</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

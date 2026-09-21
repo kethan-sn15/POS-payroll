@@ -60,11 +60,8 @@
 }
 .payroll-accent-net-pay { color: var(--sns-primary); }
 
-/* Page-level heading icon sized relative to the H1's own font-size (em)
-   instead of the global .icon utility's fixed 20px — same convention/rule
-   repeated across every Payroll page whose H1 is prefixed with a topic
-   icon (see index.html's identical rule for the full rationale). */
-h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align: middle; }
+/* Page-level heading icon: shared .page-title-icon standard (templates/
+   base.html) — see that file's comment for the full rationale. */
 </style>
 {% endblock %}
 
@@ -73,7 +70,7 @@ h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align
     {% include 'payroll/_breadcrumb.html' %}
 
     <div class="mb-3 border-bottom pb-2">
-        <h1 class="h2 mb-0"><i class="ri-line-chart-line icon heading-icon me-2"></i>Payroll Expense Details</h1>
+        <h1 class="h2 mb-0"><i class="ri-line-chart-line icon page-title-icon"></i>Payroll Expense Details</h1>
         <p class="text-muted small mb-0">{{ label }} — full breakdown behind the Payroll Expense figure.</p>
     </div>
 

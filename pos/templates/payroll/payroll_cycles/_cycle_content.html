@@ -6,54 +6,44 @@
    Two-state system only: every employee is Pending (no entry) or Saved (has
    an entry — always editable, no locking, no bulk finalize action). #}
 
-{% if banner.is_fully_saved %}
-<div class="cycle-banner saved">
-    <div class="cycle-banner-icon"><i class="ri-checkbox-circle-fill icon" aria-hidden="true"></i></div>
-    <div class="cycle-banner-main">
-        <div class="cycle-banner-heading">
-            <span class="cycle-banner-month">{{ cycle.name }}</span>
-            <span class="cycle-banner-daterange"><span class="cycle-banner-sep" aria-hidden="true">·</span> {{ cycle.start_date.strftime('%b %d, %Y') }} – {{ cycle.end_date.strftime('%b %d, %Y') }}</span>
-            <span class="cycle-banner-pill saved">Saved</span>
-        </div>
-        <div class="cycle-banner-sub">
-            {{ banner.saved_count }} Saved
-        </div>
-    </div>
-</div>
-{% else %}
-<div class="cycle-banner pending">
-    <div class="cycle-banner-icon"><i class="ri-time-line icon" aria-hidden="true"></i></div>
-    <div class="cycle-banner-main">
-        <div class="cycle-banner-heading">
-            <span class="cycle-banner-month">{{ cycle.name }}</span>
-            <span class="cycle-banner-daterange"><span class="cycle-banner-sep" aria-hidden="true">·</span> {{ cycle.start_date.strftime('%b %d, %Y') }} – {{ cycle.end_date.strftime('%b %d, %Y') }}</span>
-            <span class="cycle-banner-pill pending">Pending</span>
-        </div>
-        <div class="cycle-banner-sub">
-            {{ banner.saved_count }} Saved, {{ banner.pending_count }} Pending
+{# One consolidated summary, now rebalanced into three evenly-distributed
+   sections (Month & Status | Total Employees | Total Pay) via
+   justify-content: space-between on the outer .cycle-banner, rather than
+   the Month/Status content flex-growing to fill all leftover space and
+   pushing the two stats into a cramped cluster on the far right. Each
+   section is its own flex item (.cycle-banner-primary / two
+   .cycle-banner-stat-group's) so the browser spaces all three evenly
+   regardless of how wide the card ends up. `is_saved` drives the
+   icon/pill/sub-text branching that used to be two near-duplicate banner
+   blocks. #}
+{% set is_saved = banner.is_fully_saved %}
+<div class="cycle-banner {{ 'saved' if is_saved else 'pending' }}">
+    <div class="cycle-banner-primary">
+        <div class="cycle-banner-icon"><i class="ri-{{ 'checkbox-circle-fill' if is_saved else 'time-line' }} icon" aria-hidden="true"></i></div>
+        <div class="cycle-banner-main">
+            <div class="cycle-banner-heading">
+                <span class="cycle-banner-month">{{ cycle.name }}</span>
+                <span class="cycle-banner-daterange"><span class="cycle-banner-sep" aria-hidden="true">·</span> {{ cycle.start_date.strftime('%b %d, %Y') }} – {{ cycle.end_date.strftime('%b %d, %Y') }}</span>
+                <span class="cycle-banner-pill {{ 'saved' if is_saved else 'pending' }}">{{ 'Saved' if is_saved else 'Pending' }}</span>
+            </div>
+            <div class="cycle-banner-sub">
+                {% if is_saved %}{{ banner.saved_count }} Saved{% else %}{{ banner.saved_count }} Saved, {{ banner.pending_count }} Pending{% endif %}
+            </div>
         </div>
     </div>
-</div>
-{% endif %}
-
-<div class="row g-3 mb-3">
-    <div class="col-6 col-md">
-        <div class="card h-100 payroll-accent-card payroll-accent-total-employees"><div class="card-body py-3">
-            <div class="text-muted small">Total Employees</div>
-            <div class="fs-4 fw-bold">{{ totals.total_employees }}</div>
-        </div></div>
+    <div class="cycle-banner-stat-group">
+        <div class="cycle-banner-stat-divider" aria-hidden="true"></div>
+        <div class="cycle-banner-stat">
+            <div class="cycle-banner-stat-label">Total Employees</div>
+            <div class="cycle-banner-stat-value">{{ totals.total_employees }}</div>
+        </div>
     </div>
-    <div class="col-6 col-md">
-        <div class="card h-100 payroll-accent-card payroll-accent-completed"><div class="card-body py-3">
-            <div class="text-muted small">Completed (Saved)</div>
-            <div class="fs-4 fw-bold">{{ totals.calculated_count }} / {{ totals.total_employees }}</div>
-        </div></div>
-    </div>
-    <div class="col-6 col-md">
-        <div class="card h-100 payroll-accent-card payroll-accent-total-pay"><div class="card-body py-3">
-            <div class="text-muted small">Total Pay</div>
-            <div class="fs-4 fw-bold">₹{{ '{:,.2f}'.format(totals.total_net_pay) }}</div>
-        </div></div>
+    <div class="cycle-banner-stat-group">
+        <div class="cycle-banner-stat-divider" aria-hidden="true"></div>
+        <div class="cycle-banner-stat">
+            <div class="cycle-banner-stat-label">Total Pay</div>
+            <div class="cycle-banner-stat-value">₹{{ '{:,.2f}'.format(totals.total_net_pay) }}</div>
+        </div>
     </div>
 </div>
 
@@ -73,12 +63,14 @@
                 {% for e in entries %}
                 <tr class="{{ 'emp-row-pending' if not e.entry_id else '' }} {{ 'emp-row-inactive' if not e.is_active else '' }}">
                     <td>{{ e.employee_id }}</td>
-                    <td><strong>{{ e.first_name }} {{ e.last_name }}</strong>{% if not e.is_active %} <span class="badge status-chip-inactive">Inactive</span>{% endif %}</td>
+                    <td><strong>{{ e.first_name }} {{ e.last_name }}</strong>
+                        <span class="pay-mode-badge {{ 'pay-mode-badge-hourly' if e.pay_mode == 'hourly' else 'pay-mode-badge-monthly' }}">{{ 'Hourly' if e.pay_mode == 'hourly' else 'Monthly' }}</span>
+                        {% if not e.is_active %} <span class="badge status-chip-inactive">Inactive</span>{% endif %}</td>
                     <td>{{ e.position_title or '—' }}</td>
                     <td>{{ e.department_name or '—' }}</td>
                     <td>{{ e.location_name or '—' }}</td>
                     <td class="text-end">{{ e.total_days if e.entry_id else '—' }}</td>
-                    <td class="text-end">{{ '%.1f'|format(e.leave_days) if e.entry_id else '—' }}</td>
+                    <td class="text-end">{{ '%.0f'|format(e.leave_days) if e.entry_id else '—' }}</td>
                     <td class="text-end fw-bold text-success">{{ '₹{:,.0f}'.format(e.net_pay|float) if e.entry_id else '—' }}</td>
                     <td class="text-center">
                         {% if e.entry_id %}
@@ -88,24 +80,34 @@
                         {% endif %}
                     </td>
                     <td class="text-center">
+                        {# `origin`/`hist_year`/`hist_location` are only ever set when this
+                           partial is included from the standalone Cycle Detail page
+                           (view_payroll_cycle) — carried forward as `cycle_origin` so a
+                           Cycle Detail page itself reached from Pay Calendars History keeps
+                           that level in Employee Profile's breadcrumb instead of losing it.
+                           Computed once here and reused by both the View link below AND
+                           openCalculator()'s extra args, so the Pay Calculator's own "View
+                           Employee Profile" link (built server-side from these same values,
+                           forwarded as query params — see calculate_salary_form) returns to
+                           this exact same origin on Back, not a fixed fallback. #}
+                        {% set calc_origin_page = origin_page|default('cycle_detail') %}
+                        {% set calc_location = (location_filter|default('')) or '' %}
+                        {% set calc_cycle_origin = (origin if origin is defined and origin else '') %}
+                        {% set calc_hist_year = (hist_year if hist_year is defined and hist_year else '') %}
+                        {% set calc_hist_location = (hist_location if hist_location is defined and hist_location else '') %}
                         <div class="d-inline-flex gap-2 align-items-center action-btns">
-                            {# `origin`/`hist_year`/`hist_location` are only ever set when this
-                               partial is included from the standalone Cycle Detail page
-                               (view_payroll_cycle) — carried forward as `cycle_origin` so a
-                               Cycle Detail page itself reached from Pay Calendars History keeps
-                               that level in Employee Profile's breadcrumb instead of losing it. #}
-                            <a href="{{ url_for('payroll.employee_profile', staff_id=e.staff_id, from_cycle=cycle.id, origin=origin_page|default('cycle_detail'), location=(location_filter|default('')) or None, cycle_origin=(origin if origin is defined else None), hist_year=(hist_year if hist_year is defined else None), hist_location=(hist_location if hist_location is defined else None)) }}"
+                            <a href="{{ url_for('payroll.employee_profile', staff_id=e.staff_id, from_cycle=cycle.id, origin=calc_origin_page, location=calc_location or None, cycle_origin=calc_cycle_origin or None, hist_year=calc_hist_year or None, hist_location=calc_hist_location or None) }}"
                                class="btn btn-sm btn-outline-secondary">
                                 <i class="ri-eye-line icon me-1"></i>View
                             </a>
                             {% if e.entry_id %}
                             <button type="button" class="btn btn-sm btn-outline-secondary"
-                                    onclick="openCalculator('{{ cycle.id }}', '{{ e.staff_id }}', '{{ (e.first_name ~ ' ' ~ e.last_name)|e }}')">
+                                    onclick="openCalculator('{{ cycle.id }}', '{{ e.staff_id }}', '{{ (e.first_name ~ ' ' ~ e.last_name)|e }}', '{{ calc_origin_page|e }}', '{{ calc_location|e }}', '{{ calc_cycle_origin|e }}', '{{ calc_hist_year|e }}', '{{ calc_hist_location|e }}')">
                                 <i class="ri-pencil-line icon me-1"></i>Edit
                             </button>
                             {% else %}
                             <button type="button" class="btn btn-sm btn-primary"
-                                    onclick="openCalculator('{{ cycle.id }}', '{{ e.staff_id }}', '{{ (e.first_name ~ ' ' ~ e.last_name)|e }}')">
+                                    onclick="openCalculator('{{ cycle.id }}', '{{ e.staff_id }}', '{{ (e.first_name ~ ' ' ~ e.last_name)|e }}', '{{ calc_origin_page|e }}', '{{ calc_location|e }}', '{{ calc_cycle_origin|e }}', '{{ calc_hist_year|e }}', '{{ calc_hist_location|e }}')">
                                 <i class="ri-calculator-line icon me-1"></i>Configure
                             </button>
                             {% endif %}

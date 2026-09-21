@@ -219,10 +219,17 @@ self.addEventListener('fetch', (e) => {
 @login_required
 def dashboard():
     """Home. Store managers go straight to the Menu (their job is taking
-    orders); owners/admins see the management dashboard."""
-    from security import is_store_manager, scoped_location_id
+    orders); plain employees go to their own self-service Portal; owners/
+    admins see the management dashboard."""
+    from security import is_store_manager, is_employee, scoped_location_id
     if is_store_manager():
         return redirect(url_for('orders.new_order'))
+    # Defense-in-depth: the Employee Portal is the actual redirect target
+    # right after login (see auth.py's process_auth) — this covers a stray
+    # direct hit on '/' (bookmark, typed URL, etc.) from an employee-role
+    # session that would otherwise fall through to the admin dashboard.
+    if is_employee():
+        return redirect(url_for('portal.home'))
     try:
         # Scope the tiles to the manager's store when applicable
         stats = get_dashboard_stats(scoped_location_id())

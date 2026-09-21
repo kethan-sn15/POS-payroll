@@ -70,8 +70,10 @@ def format_date_short(iso_date):
 
 def format_leave_dates(leave_dates):
     """The specific dates counted as leave for a payroll entry, formatted for
-    Payment History (e.g. 'Aug 5, Aug 12, Aug 13 (half)'). Shared by the
-    `leave_dates_display` Jinja filter (app.py)."""
+    Payment History (e.g. 'Aug 5, Aug 12, Aug 13'). Shared by the
+    `leave_dates_display` Jinja filter (app.py). Half-day leave has been
+    removed (whole days only) — a stored `half` flag (legacy data only, may
+    still ride along in the dict shape) is never shown here."""
     if not leave_dates:
         return ''
     parts = []
@@ -81,8 +83,6 @@ def format_leave_dates(leave_dates):
             label = f"{dt.strftime('%b')} {dt.day}"  # portable day-without-leading-zero (avoids %-d/%#d platform differences)
         except (ValueError, KeyError):
             label = d.get('date', '?')
-        if d.get('half'):
-            label += ' (half)'
         parts.append(label)
     return ', '.join(parts)
 

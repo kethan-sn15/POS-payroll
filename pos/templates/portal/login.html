@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="auto">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Employee Portal Login - Sip & Snack</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='img/favicon.png') }}">
+
+    <!-- Same lean asset set as portal/_base.html — this page is
+         deliberately standalone (not extending _base.html) since an
+         unauthenticated visitor shouldn't see the Attendance/Profile/Leave
+         tabs at all until they've actually signed in. -->
+    <link href="{{ url_for('static', filename='css/roboto.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/bootstrap.min.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='vendor/remixicon/remixicon.css') }}" rel="stylesheet">
+
+    <style>
+        :root {
+            --sns-ink: #1d2433; --sns-bg: #f4f3ef; --sns-surface: #ffffff;
+            --sns-primary: #157a5e; --sns-primary-dark: #0f5f49; --sns-primary-soft: #e7f3ee;
+            --sns-border: #e9e7e1; --sns-muted: #6b7280;
+            --bs-primary: #157a5e; --bs-primary-rgb: 21,122,94;
+        }
+        body {
+            background: var(--sns-bg); color: var(--sns-ink); font-family: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.5rem;
+        }
+        .login-card {
+            width: 100%; max-width: 24rem; background: var(--sns-surface); border: 1px solid var(--sns-border);
+            border-radius: 16px; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.08);
+            padding: 2rem;
+        }
+        /* Same round logo-mark + brand pairing as the main app's
+           sidebar-header/mobile-topbar (base.html) and the Portal's own
+           topbar (_base.html) — the very first thing an employee sees, so
+           it should read as "Sip & Snack" before anything else, with
+           "Employee Portal" underneath naming this as the sub-area. */
+        .login-brand { display: flex; flex-direction: column; align-items: center; gap: .6rem; margin-bottom: 1.25rem; }
+        .login-logo-mark {
+            width: 3.5rem; height: 3.5rem; border-radius: 50%; background: var(--sns-ink);
+            box-shadow: 0 10px 22px rgba(15,23,42,.28); display: flex; align-items: center; justify-content: center;
+            overflow: hidden;
+        }
+        .login-logo-mark img { width: 2.9rem; height: 2.9rem; object-fit: contain; }
+        .login-brand-title { font-weight: 700; font-size: 1.1rem; color: var(--sns-ink); }
+        .login-brand-subtitle {
+            font-size: .68rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--sns-primary-dark);
+        }
+        h1.h4 { color: var(--sns-ink); font-weight: 700; }
+        .btn-primary { background: var(--sns-primary); border-color: var(--sns-primary); }
+        .btn-primary:hover { background: var(--sns-primary-dark); border-color: var(--sns-primary-dark); }
+    </style>
+</head>
+<body>
+    <div class="login-card">
+        <div class="login-brand">
+            <span class="login-logo-mark">
+                <img src="{{ url_for('static', filename='img/sn15-logo-transparent.png') }}" alt="Sip & Snack logo">
+            </span>
+            <span class="login-brand-title">Sip &amp; Snack</span>
+            <span class="login-brand-subtitle">Employee Portal</span>
+        </div>
+        <h1 class="h4 text-center mb-1">Sign In</h1>
+        <p class="text-muted text-center mb-4">Sign in with your work email and password.</p>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ 'danger' if category == 'error' else category }} py-2" role="alert">{{ message }}</div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        <form method="POST" action="{{ url_for('portal.login') }}">
+            <div class="mb-3">
+                <label for="email" class="form-label">Email</label>
+                <input type="email" class="form-control" id="email" name="email" required autofocus autocomplete="username">
+            </div>
+            <div class="mb-4">
+                <label for="password" class="form-label">Password</label>
+                <div class="input-group">
+                    <input type="password" class="form-control" id="password" name="password" required autocomplete="current-password">
+                    <button type="button" class="btn btn-outline-secondary" data-password-toggle="password" aria-label="Show password" aria-pressed="false">
+                        <i class="ri-eye-line icon"></i>
+                    </button>
+                </div>
+            </div>
+            <button type="submit" class="btn btn-primary w-100"><i class="ri-login-circle-line icon me-2"></i>Sign In</button>
+        </form>
+
+        <p class="text-center mt-3 mb-0">
+            <a href="{{ url_for('portal.forgot_password') }}" class="small">Forgot password?</a>
+        </p>
+
+        <p class="text-center text-muted small mt-4 mb-0">
+            Trouble signing in? Contact your administrator.<br>
+            <a href="{{ url_for('auth.login') }}" class="text-muted">Admin login &rarr;</a>
+        </p>
+    </div>
+    <script>
+        document.querySelectorAll('[data-password-toggle]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var input = document.getElementById(btn.getAttribute('data-password-toggle'));
+                var icon = btn.querySelector('i');
+                var showing = input.type === 'password';
+                input.type = showing ? 'text' : 'password';
+                icon.classList.toggle('ri-eye-line', !showing);
+                icon.classList.toggle('ri-eye-off-line', showing);
+                btn.setAttribute('aria-pressed', String(showing));
+                btn.setAttribute('aria-label', showing ? 'Hide password' : 'Show password');
+            });
+        });
+    </script>
+</body>
+</html>

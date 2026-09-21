@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Account Settings{% endblock %}
+
+{% block content %}
+<div class="container-fluid" style="max-width: 32rem;">
+    <h1 class="h2 mb-3"><i class="ri-settings-3-line icon me-2"></i>Account Settings</h1>
+
+    <div class="card">
+        <div class="card-header"><h2 class="h6 mb-0">Password Login</h2></div>
+        <div class="card-body">
+            <p class="text-muted small">
+                {% if has_password %}
+                Change the password you use to sign in with email + password (in addition to Google).
+                {% else %}
+                Set a password so you can sign in with email + password, in addition to Google. Your account is
+                still gated by ADMIN_EMAILS regardless of which method you use.
+                {% endif %}
+            </p>
+            <form method="POST" action="{{ url_for('auth.account_settings') }}">
+                {% if has_password %}
+                <div class="mb-3">
+                    <label for="current_password" class="form-label">Current Password <span class="text-danger">*</span></label>
+                    <input type="password" class="form-control" id="current_password" name="current_password" required autocomplete="current-password">
+                </div>
+                {% endif %}
+                <div class="mb-3">
+                    <label for="new_password" class="form-label">New Password <span class="text-danger">*</span></label>
+                    <input type="password" class="form-control" id="new_password" name="new_password" minlength="8" required autocomplete="new-password">
+                </div>
+                <div class="mb-3">
+                    <label for="confirm_password" class="form-label">Confirm New Password <span class="text-danger">*</span></label>
+                    <input type="password" class="form-control" id="confirm_password" name="confirm_password" minlength="8" required autocomplete="new-password">
+                </div>
+                <button type="submit" class="btn btn-primary">{{ 'Change Password' if has_password else 'Set Password' }}</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

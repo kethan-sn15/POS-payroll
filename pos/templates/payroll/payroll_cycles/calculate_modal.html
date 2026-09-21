@@ -1,49 +1,69 @@
 {# AJAX partial: Pay Calculator for one employee within one cycle. Loaded into
    #calculatorModalBody by openCalculator() in payroll_cycles/view.html.
    Always uses its own Pay Calendar's full period (cycle.start_date -
-   cycle.end_date) as Total Days — no manual From/To entry. #}
+   cycle.end_date) as Total Days — no manual From/To entry.
+
+   Leave Days is READ-ONLY here (policy reversal): the calendar below is a
+   display of effective_leave_dates — dates strictly sourced from approved
+   leave requests, Attendance auto-marks, and resolved attendance/leave
+   conflicts (see routes/payroll.py's _effective_leave_dates) — with no
+   click/select capability left. Correcting a leave day means correcting the
+   underlying leave request in Leave Management, never toggling it here. #}
 
 <style>
 /* Medium, compact size — proportional to its column, not a full-width block.
-   Sized entirely in rem (not px) so the calendar grid, its cells, and the
-   half-day tick badge all scale together as one unit at any zoom level —
-   mixing px and rem here was the root cause of the tick badge drifting
-   slightly off the cell's corner at non-100% zoom (rounding happens
-   independently for each unit type). */
+   Sized entirely in rem (not px) so the calendar grid and its cells scale
+   together as one unit at any zoom level. */
 .leave-calendar-card { border: 1px solid var(--sns-border); border-radius: 12px; padding: .6rem; background: var(--sns-surface); max-width: 17.5rem; }
 .leave-calendar-nav { text-align: center; font-weight: 700; margin-bottom: .4rem; }
 .leave-calendar-weekdays, .leave-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: .125rem; }
 .leave-calendar-weekdays span { text-align: center; font-size: .65rem; color: var(--sns-muted); font-weight: 700; }
+/* Read-only display now (policy reversal) — no hover/pointer affordance,
+   since these cells are no longer clickable. Whole-day leave only — no
+   half-day variant. */
 .leave-day {
     position: relative; width: 2rem; height: 2rem; display: flex; align-items: center; justify-content: center;
-    border-radius: 6px; font-size: .74rem; cursor: pointer; border: 1px solid transparent; background: transparent;
+    border-radius: 6px; font-size: .74rem; cursor: default; border: 1px solid transparent; background: transparent;
     color: var(--sns-ink); padding: 0;
 }
-/* Unselected cells get the light hover tint; a MARKED (selected) date must
-   never lose its solid fill on hover — that previously made a selected date
-   look empty/unmarked mid-hover, since the generic hover rule overrode it
-   with the same light tint an unselected cell shows. Selected dates instead
-   darken slightly on hover, staying visually distinct from both the
-   unselected and disabled states at every moment. */
-.leave-day:hover:not(.leave-day-disabled):not(.leave-day-selected) { background: var(--sns-primary-soft); }
-.leave-day-disabled { visibility: hidden; cursor: default; }
+.leave-day-disabled { visibility: hidden; }
 .leave-day-selected { background: var(--sns-primary); color: #fff; font-weight: 700; box-shadow: inset 0 0 0 2px var(--sns-primary-dark); }
-.leave-day-selected:hover { background: var(--sns-primary-dark); }
-.leave-day-selected.leave-day-half { background: #9fd0c1; color: var(--sns-ink); box-shadow: inset 0 0 0 2px #d1a860; }
-.leave-day-selected.leave-day-half:hover { background: #8bc4b1; }
-/* Half-day toggle tick — only shown on a selected date, tucked in the corner
-   so it doesn't compete visually with the day number. */
-.leave-day-half-tick {
-    position: absolute; bottom: -.1875rem; right: -.1875rem; width: .875rem; height: .875rem; border-radius: 50%;
-    background: #fff; border: 1px solid var(--sns-border); font-size: .5625rem; line-height: .75rem;
-    display: flex; align-items: center; justify-content: center; color: var(--sns-muted);
-}
-.leave-day-selected .leave-day-half-tick { display: flex; }
-.leave-day-half .leave-day-half-tick { background: #e8c896; border-color: #d1a860; color: #6b4e0f; }
 .leave-chip { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .55rem; border-radius: 999px; font-size: .74rem; border: 1px solid var(--sns-border); background: var(--sns-surface); }
-.leave-chip.leave-chip-half { background: #fdf2e3; border-color: #e8c896; }
-.leave-chip .remove { cursor: pointer; opacity: .6; }
-.leave-chip .remove:hover { opacity: 1; }
+.leave-readonly-note { font-size: .78rem; color: var(--sns-muted); background: var(--sns-primary-soft); border-radius: 8px; padding: .5rem .65rem; margin-top: .5rem; }
+.leave-readonly-note a { font-weight: 600; }
+
+/* Pay Mode sliding toggle — identical shape/animation to Employee Profile's
+   version (templates/payroll/employee_profile.html), duplicated here since
+   this is a separately-included partial with its own <style> block. One
+   pill-shaped track holding both labels, with a colored thumb that slides
+   beneath whichever one is active via `transform` (GPU-friendly, no
+   layout-triggering reflow) — a single cohesive control, not two buttons. */
+.pay-mode-toggle {
+    position: relative; display: flex; border: 1px solid var(--sns-border); border-radius: 10px;
+    background: var(--sns-surface); padding: .2rem; overflow: hidden; max-width: 16rem;
+}
+.pay-mode-toggle-thumb {
+    position: absolute; top: .2rem; left: .2rem; bottom: .2rem; width: calc(50% - .2rem);
+    background: var(--sns-primary); border-radius: 7px;
+    transition: transform .2s cubic-bezier(0.25, 0.8, 0.25, 1);
+    transform: translateX(0);
+}
+.pay-mode-toggle[data-mode="hourly"] .pay-mode-toggle-thumb { transform: translateX(100%); }
+.pay-mode-toggle-btn {
+    position: relative; z-index: 1; flex: 1 1 0; border: none; background: transparent;
+    color: var(--sns-muted); font-size: .85rem; font-weight: 700; padding: .45rem .7rem;
+    cursor: pointer; border-radius: 7px; transition: color .2s ease;
+}
+.pay-mode-toggle-btn.active { color: #fff; }
+.pay-mode-toggle-btn:disabled { cursor: wait; opacity: .7; }
+/* Read-only Hourly Rate reference (shown only in Hourly mode) — same
+   collapse treatment as Employee Profile's dependent fields, so it eases
+   open/closed on a Pay Mode switch instead of snapping into place. */
+.pay-field-collapse {
+    max-height: 6.5rem; opacity: 1; overflow: hidden;
+    transition: max-height .2s cubic-bezier(0.25, 0.8, 0.25, 1), opacity .15s ease, margin-top .2s ease;
+}
+.pay-field-collapse.collapsed { max-height: 0; opacity: 0; margin-top: 0 !important; }
 
 /* Right-column live summary — stacked label/value rows next to the calendar. */
 .calc-summary-list { border: 1px solid var(--sns-border); border-radius: 12px; background: var(--sns-surface); overflow: hidden; }
@@ -56,12 +76,29 @@
 
 .payroll-info-icon { color: var(--sns-muted); cursor: help; font-size: .9rem; margin-left: .3rem; vertical-align: middle; }
 .payroll-info-icon:hover { color: var(--sns-primary-dark); }
+/* .pay-mode-badge / .pay-mode-badge-monthly / .pay-mode-badge-hourly are
+   defined once in base.html, shared with _cycle_content.html's table. */
 </style>
 
 <!-- Employee basics + bank details (read-only reference) -->
 <div class="card mb-3">
-    <div class="card-header">
+    <div class="card-header d-flex justify-content-between align-items-center">
         <h6 class="card-title mb-0"><i class="ri-user-line icon me-2"></i>Employee</h6>
+        {# Secondary-styled, small — doesn't compete with the primary Pay
+           Mode toggle/figures below. Carries the same origin/location/
+           history pass-through state _cycle_content.html's own "View"
+           employee link already uses (see calculate_salary_form's
+           origin_page/location_filter/cycle_origin/hist_year/hist_location),
+           so Employee Profile's existing back_url/breadcrumb chain
+           (_cycle_chain_crumbs) returns here — the Pay Calculator's own
+           cycle/employee context — instead of falling back to a fixed
+           route. #}
+        <a href="{{ url_for('payroll.employee_profile', staff_id=staff.id, from_cycle=cycle.id,
+                             origin=origin_page, location=location_filter or None,
+                             cycle_origin=cycle_origin, hist_year=hist_year, hist_location=hist_location) }}"
+           class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener">
+            <i class="ri-external-link-line icon me-1"></i>View Employee Profile
+        </a>
     </div>
     <div class="card-body">
         <div class="row g-3">
@@ -71,7 +108,11 @@
             </div>
             <div class="col-6 col-md-3">
                 <div class="small text-muted">Name</div>
-                <div class="fw-bold">{{ staff.first_name }} {{ staff.last_name }}</div>
+                <div class="fw-bold">{{ staff.first_name }} {{ staff.last_name }}
+                    <span class="pay-mode-badge {{ 'pay-mode-badge-hourly' if staff.pay_mode == 'hourly' else 'pay-mode-badge-monthly' }}">
+                        {{ 'Hourly' if staff.pay_mode == 'hourly' else 'Monthly' }}
+                    </span>
+                </div>
             </div>
             <div class="col-6 col-md-3">
                 <div class="small text-muted">Department</div>
@@ -90,8 +131,14 @@
                 <div class="fw-bold">{{ staff.ifsc_code or 'Not on file' }}</div>
             </div>
             <div class="col-6 col-md-3">
-                <div class="small text-muted">Actual Salary</div>
-                <div class="fw-bold">{{ '₹{:,.2f}'.format(staff.effective_salary|float) if staff.effective_salary else 'Not set' }}</div>
+                <div class="small text-muted">{{ 'Hourly Rate' if staff.pay_mode == 'hourly' else 'Actual Salary' }}</div>
+                <div class="fw-bold">
+                    {% if staff.pay_mode == 'hourly' %}
+                        {{ '₹{:,.2f}/hr'.format(staff.hourly_rate|float) if staff.hourly_rate else 'Not set' }}
+                    {% else %}
+                        {{ '₹{:,.2f}'.format(staff.effective_salary|float) if staff.effective_salary else 'Not set' }}
+                    {% endif %}
+                </div>
             </div>
             <div class="col-6 col-md-3">
                 <div class="small text-muted">Standard Hours/Day</div>
@@ -106,8 +153,13 @@
 <div class="card mb-3">
     <div class="card-header">
         <h6 class="card-title mb-0"><i class="ri-calculator-line icon me-2"></i>Pay Calculator — {{ cycle.name }}
+            {% if staff.pay_mode == 'hourly' %}
+            <i class="ri-information-line payroll-info-icon" data-bs-toggle="tooltip" data-bs-placement="right"
+               title="Hours Worked is the sum of logged attendance hours in this period, excluding leave dates entirely. Pay = Hours Worked × Hourly Rate, minus any Amount Taken. If Paid Leave is enabled for this employee, each leave date also credits a full Standard Hours/Day at the same Hourly Rate."></i>
+            {% else %}
             <i class="ri-information-line payroll-info-icon" data-bs-toggle="tooltip" data-bs-placement="right"
                title="Total Days counts every calendar day in this Pay Calendar's period, including Sundays. Payable Days = Total Days − Leave Days Taken. Per Day Pay = Salary ÷ Total Days. Pay = Payable Days × Per Day Pay, minus any Amount Taken."></i>
+            {% endif %}
         </h6>
     </div>
     <div class="card-body">
@@ -115,16 +167,53 @@
             <i class="ri-calendar-2-line icon me-1"></i>
             Period: <strong>{{ cycle.start_date.strftime('%b %d') }} – {{ cycle.end_date.strftime('%b %d, %Y') }}</strong> ({{ cycle.name }}) — automatically matches this Pay Calendar.
         </div>
-        {% if auto_filled_count %}
+        {% if leave_day_count %}
         <div class="alert alert-info border small mb-3">
             <i class="ri-information-line icon me-1"></i>
-            {{ auto_filled_count }} leave day{{ 's' if auto_filled_count != 1 else '' }} pre-filled below from approved Leave requests / Attendance Absent marks for this period. Review before saving.
+            {{ leave_day_count }} leave day{{ 's' if leave_day_count != 1 else '' }} below, sourced from approved Leave requests and Attendance On Leave marks for this period.
         </div>
         {% endif %}
 
-        <!-- Amount Taken sits above the summary, so it's seen/entered before
-             scanning the calculated results below it. -->
+        <!-- Pay Mode + Amount Taken sit above the summary, so both are seen/
+             set before scanning the calculated results below. Switching Pay
+             Mode here is a real, persisted change to the SAME setting
+             Employee Profile's own toggle controls (routes/payroll.py's
+             set_pay_mode) — not a local preview — and immediately reloads
+             this whole calculator so every figure below (Payable Days/Hours
+             Worked/Pay) reflects the new mode using this period's real
+             leave/attendance data, never an estimate.
+
+             Hourly Rate itself is READ-ONLY here (policy reversal): it can
+             only be set/changed on Employee Profile now. Switching to
+             Hourly is never blocked even with no rate on file — the
+             Calculator just shows the rate as "Not set" with a pointer to
+             Employee Profile, and withholds the Pay figure (never a
+             misleading ₹0) until one exists there. -->
         <div class="row g-3 mb-3">
+            <div class="col-12 col-md-6">
+                <label class="form-label">Pay Mode</label>
+                <div class="pay-mode-toggle" id="calcPayModeToggle" data-mode="{{ staff.pay_mode or 'monthly' }}" role="group" aria-label="Pay Mode">
+                    <span class="pay-mode-toggle-thumb" aria-hidden="true"></span>
+                    <button type="button" class="pay-mode-toggle-btn {{ '' if staff.pay_mode == 'hourly' else 'active' }}" data-mode="monthly">Monthly</button>
+                    <button type="button" class="pay-mode-toggle-btn {{ 'active' if staff.pay_mode == 'hourly' else '' }}" data-mode="hourly">Hourly</button>
+                </div>
+                <!-- Read-only Hourly Rate reference, shown only while Hourly is
+                     active — no input, no Apply button, nothing editable. -->
+                <div class="pay-field-collapse mt-2 {{ '' if staff.pay_mode == 'hourly' else 'collapsed' }}" id="calcHourlyRateInfo">
+                    {% if staff.hourly_rate %}
+                    <div class="small text-muted">
+                        <i class="ri-information-line icon me-1"></i>
+                        Hourly Rate: <strong class="text-body">₹{{ '{:,.2f}'.format(staff.hourly_rate|float) }}/hr</strong> — set in Employee Profile
+                    </div>
+                    {% else %}
+                    <div class="small" style="color:#b42318;">
+                        <i class="ri-error-warning-line icon me-1"></i>
+                        No hourly rate set for this employee. Set it in their Employee Profile to calculate pay.
+                    </div>
+                    {% endif %}
+                </div>
+                <div class="small text-muted mt-1" id="calc-pay-mode-feedback"></div>
+            </div>
             <div class="col-12 col-md-6">
                 <label for="calc-deduction" class="form-label">Amount Taken</label>
                 <input type="text" inputmode="decimal" autocomplete="off" class="form-control" id="calc-deduction"
@@ -136,9 +225,9 @@
              Days Taken and the final Pay) on the right. -->
         <div class="row g-3 mb-3">
             <div class="col-12 col-md-6">
-                <label class="form-label">Leave Days Taken
+                <label class="form-label">Leave Days Taken (read-only)
                     <i class="ri-information-line payroll-info-icon" data-bs-toggle="tooltip" data-bs-placement="right"
-                       title="Pre-filled from two sources: dates covered by an APPROVED leave request, and dates marked On Leave on the Attendance page (including auto-marks). Any date you've already saved here for this cycle is always kept as-is — a later auto-fill never silently overwrites a manual edit, including a half-day flag."></i>
+                       title="Sourced strictly from dates covered by an APPROVED leave request, and dates marked On Leave on the Attendance page (including auto-marks) — minus any date resolved as Worked when it conflicted with logged attendance. No longer manually selectable here."></i>
                 </label>
                 <div class="leave-calendar-card">
                     <div class="leave-calendar-nav">
@@ -151,6 +240,12 @@
                 </div>
                 <div id="leave-dates-chips" class="d-flex flex-wrap gap-2 mt-2"></div>
                 <div class="form-text" id="leave-days-summary"></div>
+                <div class="leave-readonly-note">
+                    <i class="ri-lock-line icon me-1"></i>
+                    To change a leave day, reject the underlying request in
+                    <a href="{{ url_for('payroll.leave') }}" target="_blank" rel="noopener">Leave Management</a>
+                    and have the employee resubmit a corrected one — it will be picked up here automatically.
+                </div>
             </div>
             <div class="col-12 col-md-6">
                 <label class="form-label">Summary</label>
@@ -163,13 +258,25 @@
                         <span class="calc-summary-label">Leave Days Taken</span>
                         <span class="calc-summary-value" id="calc-leave-days">—</span>
                     </div>
-                    <div class="calc-summary-row">
+                    <div class="calc-summary-row" id="calc-payable-days-row" style="{{ 'display:none;' if staff.pay_mode == 'hourly' }}">
                         <span class="calc-summary-label">Payable Days</span>
                         <span class="calc-summary-value" id="calc-payable-days">—</span>
                     </div>
-                    <div class="calc-summary-row">
+                    <div class="calc-summary-row" id="calc-per-day-rate-row" style="{{ 'display:none;' if staff.pay_mode == 'hourly' }}">
                         <span class="calc-summary-label">Per Day Pay</span>
                         <span class="calc-summary-value" id="calc-per-day-rate">—</span>
+                    </div>
+                    <div class="calc-summary-row" id="calc-hours-worked-row" style="{{ '' if staff.pay_mode == 'hourly' else 'display:none;' }}">
+                        <span class="calc-summary-label">Hours Worked</span>
+                        <span class="calc-summary-value" id="calc-hours-worked">—</span>
+                    </div>
+                    <div class="calc-summary-row" id="calc-hourly-rate-row" style="{{ '' if staff.pay_mode == 'hourly' else 'display:none;' }}">
+                        <span class="calc-summary-label">Hourly Rate</span>
+                        <span class="calc-summary-value" id="calc-hourly-rate">—</span>
+                    </div>
+                    <div class="calc-summary-row" id="calc-paid-leave-hours-row" style="{{ '' if staff.pay_mode == 'hourly' and staff.hourly_paid_leave else 'display:none;' }}">
+                        <span class="calc-summary-label">Paid Leave Hours</span>
+                        <span class="calc-summary-value" id="calc-paid-leave-hours">—</span>
                     </div>
                     <div class="calc-summary-row">
                         <span class="calc-summary-label">Amount Taken</span>
@@ -189,8 +296,17 @@
                 <button type="button" class="btn btn-primary w-100" id="calc-save-btn"
                         data-cycle-id="{{ cycle.id }}" data-staff-id="{{ staff.id }}"
                         data-salary="{{ staff.effective_salary or 0 }}"
+                        data-pay-mode="{{ staff.pay_mode or 'monthly' }}"
+                        data-hourly-rate="{{ staff.hourly_rate or 0 }}"
+                        data-hourly-paid-leave="{{ '1' if staff.hourly_paid_leave else '0' }}"
+                        data-standard-hours="{{ staff.effective_standard_hours or 0 }}"
                         data-from="{{ cycle.start_date.isoformat() }}"
-                        data-to="{{ cycle.end_date.isoformat() }}">
+                        data-to="{{ cycle.end_date.isoformat() }}"
+                        data-origin-page="{{ origin_page or '' }}"
+                        data-location-filter="{{ location_filter or '' }}"
+                        data-cycle-origin="{{ cycle_origin or '' }}"
+                        data-hist-year="{{ hist_year or '' }}"
+                        data-hist-location="{{ hist_location or '' }}">
                     <i class="ri-save-line icon me-2"></i>
                     {{ 'Update & Save to Payroll' if existing else 'Save to Payroll' }}
                 </button>
@@ -213,7 +329,7 @@
                         <th>Period</th>
                         <th class="text-end">Total Days</th>
                         <th class="text-end">Leaves</th>
-                        <th class="text-end">Payable Days</th>
+                        <th class="text-end">Payable Days / Hours</th>
                         <th class="text-end">Actual Salary</th>
                         <th class="text-end">Pay</th>
                     </tr>
@@ -221,13 +337,20 @@
                 <tbody>
                     {% for h in history %}
                     <tr>
-                        <td>{{ h.start_date.strftime('%b %d') }} – {{ h.end_date.strftime('%b %d, %Y') }}</td>
+                        <td>{{ h.start_date.strftime('%b %d') }} – {{ h.end_date.strftime('%b %d, %Y') }}
+                            <span class="pay-mode-badge {{ 'pay-mode-badge-hourly' if h.pay_mode == 'hourly' else 'pay-mode-badge-monthly' }}">
+                                {{ 'Hourly' if h.pay_mode == 'hourly' else 'Monthly' }}
+                            </span>
+                        </td>
                         <td class="text-end">{{ h.total_days }}</td>
                         <td class="text-end">
-                            {{ '%.1f'|format(h.leave_days) if h.leave_days is not none else '0.0' }}
+                            {{ '%.0f'|format(h.leave_days) if h.leave_days is not none else '0' }}
                             {% if h.leave_dates %}<div class="small text-muted">{{ h.leave_dates|leave_dates_display }}</div>{% endif %}
                         </td>
-                        <td class="text-end">{{ '%.1f'|format(h.payable_days) if h.payable_days is not none else '—' }}</td>
+                        <td class="text-end">
+                            {% if h.pay_mode == 'hourly' %}{{ '%.2f hrs'|format(h.regular_hours) if h.regular_hours is not none else '—' }}
+                            {% else %}{{ '%.0f'|format(h.payable_days) if h.payable_days is not none else '—' }}{% endif %}
+                        </td>
                         <td class="text-end">₹{{ '{:,.2f}'.format(h.gross_pay|float) }}</td>
                         <td class="text-end fw-bold text-success">₹{{ '{:,.2f}'.format(h.net_pay|float) }}</td>
                     </tr>
@@ -246,14 +369,26 @@
     var deductionInput = document.getElementById('calc-deduction');
     var saveBtn = document.getElementById('calc-save-btn');
     var salary = parseFloat(saveBtn.dataset.salary) || 0;
+    var payMode = saveBtn.dataset.payMode || 'monthly';
+    var hourlyRate = parseFloat(saveBtn.dataset.hourlyRate) || 0;
+    var hourlyPaidLeave = saveBtn.dataset.hourlyPaidLeave === '1';
+    var standardHours = parseFloat(saveBtn.dataset.standardHours) || 0;
     var fromStr = saveBtn.dataset.from;
     var toStr = saveBtn.dataset.to;
 
-    // {date: 'YYYY-MM-DD', half: bool}[] — seeded from this employee's
-    // existing saved leave dates for this cycle (if any), merged with dates
-    // covered by an approved leave request or an Attendance Absent mark
-    // (see _effective_leave_dates() in routes/payroll.py). Still fully
-    // editable/removable here before saving — this only pre-fills.
+    // Hourly-mode-only: {date: hours} of actual logged attendance hours in
+    // the cycle's period (see routes/payroll.py's _worked_hours_by_date).
+    // Empty for a Monthly employee.
+    var dailyWorkedHours = {{ daily_worked_hours|tojson }};
+
+    // {date: 'YYYY-MM-DD'}[] — the CURRENT, authoritative leave days for
+    // this employee/cycle (see _effective_leave_dates() in
+    // routes/payroll.py): dates covered by an approved leave request or an
+    // Attendance On Leave mark, minus anything resolved as Worked. Fixed,
+    // read-only display data — never mutated by this script. Whole days
+    // only — half-day leave has been removed entirely (a `half` key may
+    // still ride along from the server for shape-compatibility, but it is
+    // never read here).
     var leaveDates = {{ effective_leave_dates|tojson }};
 
     function inr(v) { return '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -274,12 +409,12 @@
     }
 
     function leaveDaysTotal() {
-        return leaveDates.reduce(function (sum, d) { return sum + (d.half ? 0.5 : 1); }, 0);
+        return leaveDates.length;
     }
 
-    // Renders the Pay Calendar's fixed period as a calendar grid — the
-    // period itself is no longer editable, only which days within it are
-    // leave days.
+    // Renders the Pay Calendar's fixed period as a READ-ONLY calendar grid —
+    // plain <div> cells, no click handlers. Marked cells simply reflect
+    // `leaveDates` as computed server-side, one whole day each.
     function renderCalendar() {
         var grid = document.getElementById('leave-calendar-grid');
         var title = document.getElementById('leave-calendar-title');
@@ -299,73 +434,53 @@
         for (var d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
             (function (dateObj) {
                 var iso = toISO(dateObj);
-                var btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'leave-day';
+                var cell = document.createElement('div');
+                cell.className = 'leave-day';
 
                 var numSpan = document.createElement('span');
                 numSpan.textContent = dateObj.getDate();
-                btn.appendChild(numSpan);
+                cell.appendChild(numSpan);
 
-                var existing = leaveDates.find(function (x) { return x.date === iso; });
-                if (existing) {
-                    btn.classList.add('leave-day-selected');
-                    if (existing.half) btn.classList.add('leave-day-half');
-
-                    // Half-day toggle lives on the cell itself: a small tick
-                    // in the corner, only present on a selected date. Its own
-                    // click handler stops propagation so it never also
-                    // triggers the cell's select/deselect handler below.
-                    var tick = document.createElement('span');
-                    tick.className = 'leave-day-half-tick';
-                    tick.textContent = existing.half ? '½' : '✓';
-                    tick.title = existing.half ? 'Half day — click to mark full day' : 'Full day — click to mark half day';
-                    tick.addEventListener('click', function (e) {
-                        e.stopPropagation();
-                        existing.half = !existing.half;
-                        renderCalendar();
-                        renderChips();
-                        recompute();
-                    });
-                    btn.appendChild(tick);
+                var isLeave = leaveDates.some(function (x) { return x.date === iso; });
+                if (isLeave) {
+                    cell.classList.add('leave-day-selected');
+                    cell.title = 'Leave';
                 }
-
-                btn.addEventListener('click', function () {
-                    var idx = leaveDates.findIndex(function (x) { return x.date === iso; });
-                    if (idx === -1) {
-                        leaveDates.push({ date: iso, half: false });
-                    } else {
-                        leaveDates.splice(idx, 1);
-                    }
-                    renderCalendar();
-                    renderChips();
-                    recompute();
-                });
-                grid.appendChild(btn);
+                grid.appendChild(cell);
             })(new Date(d));
         }
     }
 
-    // Below the calendar: one read-only chip per selected date, showing its
-    // full/half status (set via the calendar's own tick) — click the × to
-    // remove (equivalent to clicking the date again on the calendar).
+    // Below the calendar: one read-only chip per leave date — display only,
+    // no remove action.
     function renderChips() {
         var wrap = document.getElementById('leave-dates-chips');
         wrap.innerHTML = '';
         leaveDates.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (d) {
             var chip = document.createElement('span');
-            chip.className = 'leave-chip' + (d.half ? ' leave-chip-half' : '');
-            chip.innerHTML = formatShort(d.date) + (d.half ? ' (Half)' : '') + ' <span class="remove">&times;</span>';
-            chip.querySelector('.remove').addEventListener('click', function () {
-                leaveDates = leaveDates.filter(function (x) { return x.date !== d.date; });
-                renderCalendar();
-                renderChips();
-                recompute();
-            });
+            chip.className = 'leave-chip';
+            chip.textContent = formatShort(d.date);
             wrap.appendChild(chip);
         });
         document.getElementById('leave-days-summary').textContent =
-            leaveDates.length ? (leaveDaysTotal() + ' leave day(s) selected.') : 'No leave days selected.';
+            leaveDates.length ? (leaveDaysTotal() + ' leave day(s).') : 'No leave days in this period.';
+    }
+
+    // Hourly-mode live total: sum of dailyWorkedHours for every date in the
+    // period that ISN'T a leave date (0% of that day counts once resolved
+    // as leave), plus a standardHours paid-leave credit per leave date when
+    // hourlyPaidLeave is on — mirrors routes/payroll.py's
+    // save_salary_calculation Hourly branch exactly, so the live preview
+    // here always matches what Save actually persists.
+    function hourlyTotalsFromLeaveDates() {
+        var leaveDateSet = {};
+        leaveDates.forEach(function (d) { leaveDateSet[d.date] = true; });
+        var workedHours = 0;
+        Object.keys(dailyWorkedHours).forEach(function (dateIso) {
+            if (!leaveDateSet[dateIso]) workedHours += dailyWorkedHours[dateIso];
+        });
+        var paidLeaveHours = hourlyPaidLeave ? standardHours * leaveDates.length : 0;
+        return { workedHours: workedHours, paidLeaveHours: paidLeaveHours, totalHours: workedHours + paidLeaveHours };
     }
 
     function recompute() {
@@ -374,17 +489,42 @@
         var deduction = parseFloat(deductionInput.value);
         if (isNaN(deduction) || deduction < 0) deduction = 0;
 
-        var payableDays = Math.max(0, totalDays - leaveDays);
-        var perDayRate = (salary && totalDays) ? (salary / totalDays) : 0;
-        var grossPay = payableDays * perDayRate;
-        var netPay = grossPay - deduction;
-
         document.getElementById('calc-total-days').textContent = totalDays;
-        document.getElementById('calc-leave-days').textContent = leaveDays.toFixed(1);
-        document.getElementById('calc-payable-days').textContent = payableDays.toFixed(1);
-        document.getElementById('calc-per-day-rate').textContent = inr(perDayRate);
+        // Whole-day leave only — Leave Days/Payable Days are always integers.
+        document.getElementById('calc-leave-days').textContent = leaveDays;
         document.getElementById('calc-summary-deduction').textContent = inr(deduction);
-        document.getElementById('calc-net-pay').textContent = inr(netPay);
+
+        // No Hourly Rate on file (Profile-only editable now — see the
+        // read-only note above the toggle) means there's no valid Pay to
+        // show at all: never fall back to treating a missing rate as 0,
+        // which would look like a real calculated zero-pay figure. Save is
+        // disabled in that state too (save_salary_calculation rejects it
+        // server-side either way, this just avoids a round trip).
+        var grossPay, netPay, payUnavailable = false;
+        if (payMode === 'hourly') {
+            var totals = hourlyTotalsFromLeaveDates();
+            document.getElementById('calc-hours-worked').textContent = totals.totalHours.toFixed(2) + ' hrs';
+            var paidLeaveRow = document.getElementById('calc-paid-leave-hours');
+            if (paidLeaveRow) paidLeaveRow.textContent = totals.paidLeaveHours.toFixed(2) + ' hrs';
+            if (hourlyRate > 0) {
+                document.getElementById('calc-hourly-rate').textContent = inr(hourlyRate) + '/hr';
+                grossPay = totals.totalHours * hourlyRate;
+                netPay = grossPay - deduction;
+            } else {
+                document.getElementById('calc-hourly-rate').textContent = 'Not set';
+                payUnavailable = true;
+            }
+        } else {
+            var payableDays = Math.max(0, totalDays - leaveDays);
+            var perDayRate = (salary && totalDays) ? (salary / totalDays) : 0;
+            grossPay = payableDays * perDayRate;
+            netPay = grossPay - deduction;
+            document.getElementById('calc-payable-days').textContent = payableDays;
+            document.getElementById('calc-per-day-rate').textContent = inr(perDayRate);
+        }
+        document.getElementById('calc-net-pay').textContent = payUnavailable ? 'Unavailable' : inr(netPay);
+        saveBtn.disabled = payUnavailable;
+        saveBtn.title = payUnavailable ? 'Set an Hourly Rate on Employee Profile before saving.' : '';
     }
 
     // Root cause of the earlier "typing doesn't build up" bug: this was a
@@ -428,13 +568,13 @@
         var originalText = btn.innerHTML;
         btn.innerHTML = '<i class="ri-loader-4-line icon me-2"></i>Saving...';
 
+        // Leave days are never sent by the client — the server always
+        // recomputes them itself from current leave/attendance data (see
+        // save_salary_calculation). Only Amount Taken is admin-entered.
         fetch(`/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: new URLSearchParams({
-                from_date: fromStr,
-                to_date: toStr,
-                leave_dates: JSON.stringify(leaveDates),
                 deduction_amount: deductionInput.value
             })
         })
@@ -465,6 +605,107 @@
             console.error('Error:', err);
         });
     });
+
+    // Pay Mode toggle: a real, persisted change to the employee's ONE
+    // pay_mode setting (routes/payroll.py's set_pay_mode) — the same
+    // setting Employee Profile's own toggle writes to — not a
+    // calculator-only preview. On confirm, the whole calculator body is
+    // reloaded from the server (the exact same GET this modal loads from
+    // when first opened) so every dependent figure (Payable Days, Hours
+    // Worked, Pay) is recomputed fresh from this period's real leave/
+    // attendance data rather than being estimated client-side.
+    //
+    // Hourly Rate is READ-ONLY here (policy reversal) — this toggle only
+    // ever sends `pay_mode`, never `hourly_rate`; set_pay_mode doesn't even
+    // accept one anymore. Switching to Hourly is never blocked just
+    // because no rate is on file yet — it's still a real, immediate switch;
+    // the reloaded calculator itself shows the "no rate set" message and
+    // withholds the Pay figure until Employee Profile has one.
+    (function () {
+        var cycleId = saveBtn.dataset.cycleId, staffId = saveBtn.dataset.staffId;
+        var toggle = document.getElementById('calcPayModeToggle');
+        var modeFeedback = document.getElementById('calc-pay-mode-feedback');
+        var confirmedMode = toggle.dataset.mode;
+
+        function setToggleMode(mode) {
+            toggle.dataset.mode = mode;
+            toggle.querySelectorAll('.pay-mode-toggle-btn').forEach(function (b) {
+                b.classList.toggle('active', b.dataset.mode === mode);
+            });
+        }
+
+        function setBusy(busy) {
+            toggle.querySelectorAll('.pay-mode-toggle-btn').forEach(function (b) { b.disabled = busy; });
+        }
+
+        // Reload the entire calculator partial in place — same fetch +
+        // setInnerHtmlAndRunScripts pattern openCalculator() uses, just
+        // targeting the modal body this script is already running inside,
+        // and carrying the same origin/location/history pass-through state
+        // (calc-save-btn's own data-origin-page etc.) forward so the
+        // reloaded "View Employee Profile" link still returns to the
+        // original entry point, not a reset default. The in-progress
+        // Amount Taken value is carried across too (a pay-mode switch
+        // shouldn't discard an amount already typed but not yet Saved) by
+        // restoring it into the freshly-loaded input and re-dispatching
+        // 'input' so the new script's own recompute() picks it up.
+        function reloadCalculator() {
+            var carriedDeduction = deductionInput.value;
+            var body = document.getElementById('calculatorModalBody');
+            var params = new URLSearchParams();
+            if (saveBtn.dataset.originPage) params.set('origin_page', saveBtn.dataset.originPage);
+            if (saveBtn.dataset.locationFilter) params.set('location', saveBtn.dataset.locationFilter);
+            if (saveBtn.dataset.cycleOrigin) params.set('cycle_origin', saveBtn.dataset.cycleOrigin);
+            if (saveBtn.dataset.histYear) params.set('hist_year', saveBtn.dataset.histYear);
+            if (saveBtn.dataset.histLocation) params.set('hist_location', saveBtn.dataset.histLocation);
+            var qs = params.toString();
+            var url = `/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate` + (qs ? '?' + qs : '');
+            return fetch(url)
+                .then(function (r) { return r.text(); })
+                .then(function (html) {
+                    setInnerHtmlAndRunScripts(body, html);
+                    var newDeductionInput = document.getElementById('calc-deduction');
+                    if (newDeductionInput && carriedDeduction) {
+                        newDeductionInput.value = carriedDeduction;
+                        newDeductionInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                });
+        }
+
+        function submitPayModeChange(mode) {
+            setBusy(true);
+            modeFeedback.textContent = '';
+            return fetch(`/payroll/staff/${staffId}/pay-mode`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ pay_mode: mode })
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data.success) {
+                    confirmedMode = mode;
+                    return reloadCalculator();
+                }
+                setBusy(false);
+                setToggleMode(confirmedMode);
+                modeFeedback.innerHTML = '<span class="text-danger">' + (data.message || 'Could not update Pay Mode.') + '</span>';
+            })
+            .catch(function () {
+                setBusy(false);
+                setToggleMode(confirmedMode);
+                modeFeedback.innerHTML = '<span class="text-danger">Network error updating Pay Mode.</span>';
+            });
+        }
+
+        toggle.querySelectorAll('.pay-mode-toggle-btn').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var mode = btn.dataset.mode;
+                if (mode === confirmedMode) return;
+                setToggleMode(mode);
+                submitPayModeChange(mode);
+            });
+        });
+    })();
 
     // Info-icon tooltips (Pay Calculator formula, Leave Days sync) — this
     // whole partial is re-loaded and re-executed fresh every time the modal

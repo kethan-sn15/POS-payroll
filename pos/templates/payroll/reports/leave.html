@@ -57,7 +57,7 @@
                                     </td>
                                     <td>{{ usage.total_requests or 0 }}</td>
                                     <td>{{ usage.approved_requests or 0 }}</td>
-                                    <td><strong>{{ "%.1f"|format(usage.total_days_taken or 0) }}</strong></td>
+                                    <td><strong>{{ "%.0f"|format(usage.total_days_taken or 0) }}</strong></td>
                                     <td>{{ "%.1f"|format(usage.avg_days_per_request or 0) }}</td>
                                     <td>
                                         <div class="progress" style="width: 100px; height: 8px;">
@@ -113,7 +113,7 @@
                                     <td><strong>{{ month.month_name }}</strong></td>
                                     <td>{{ month.total_requests }}</td>
                                     <td>{{ month.approved_requests }}</td>
-                                    <td>{{ "%.1f"|format(month.total_days or 0) }}</td>
+                                    <td>{{ "%.0f"|format(month.total_days or 0) }}</td>
                                     <td>
                                         {% set rate = (month.approved_requests / month.total_requests * 100) if month.total_requests > 0 else 0 %}
                                         <span class="badge bg-{{ 'success' if rate >= 80 else 'warning' if rate >= 50 else 'danger' }}">
@@ -152,7 +152,7 @@
                         {% if dept.total_days_taken %}
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <span class="small">{{ dept.department_name }}</span>
-                            <span class="badge bg-primary">{{ "%.1f"|format(dept.total_days_taken) }} days</span>
+                            <span class="badge bg-primary">{{ "%.0f"|format(dept.total_days_taken) }} days</span>
                         </div>
                         <div class="progress mb-3" style="height: 6px;">
                             {% set max_days = dept_leave[0].total_days_taken if dept_leave[0].total_days_taken else 1 %}
@@ -201,7 +201,7 @@
         <div class="col-md-3 mb-3">
             <div class="card stats-card stats-card-warning h-100">
                 <div class="card-body text-center">
-                    <div class="stats-value">{{ "%.1f"|format(total_days) }}</div>
+                    <div class="stats-value">{{ "%.0f"|format(total_days) }}</div>
                     <div class="stats-title">Days Taken</div>
                 </div>
             </div>

@@ -70,15 +70,10 @@
    this win over the base .icon rule regardless of load order. */
 .kpi-value-text .icon.kpi-value-icon { font-size: 15px; color: var(--sns-muted); vertical-align: middle; }
 
-/* Page-level heading icon (the "Payroll" H1, ~32px/.h2) — same fixed-px,
-   muted-color approach: 23px is clearly smaller than the ~32px heading
-   text, not the near-equal size two earlier relative (em-based) passes
-   produced. This same class/rule is repeated in every other Payroll
-   template that prefixes its H1 with a topic icon (history.html,
-   attendance.html, timesheet.html, expense_details.html), matching this
-   module's existing convention of each page owning its own small local
-   style block. */
-h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align: middle; }
+/* Page-level heading icon: now the shared .page-title-icon standard
+   (templates/base.html) instead of this page's own local rule — see that
+   file's comment for the full rationale (one fixed size/gap/alignment used
+   everywhere this pattern appears, Payroll and Employee Portal alike). */
 
 /* Every top-row card centers its content horizontally, consistently. */
 .kpi-card-center .card-body { text-align: center; }
@@ -119,14 +114,23 @@ h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align
 .emp-row-pending { background: #fdf2f1; }
 .emp-table .action-btns { justify-content: center; flex-wrap: nowrap; }
 
-/* Cycle status banner (shared _cycle_content.html partial) — a single
-   compact row: icon badge + month/status pill/summary. flex-wrap keeps it
-   from squeezing or overflowing on narrow widths. */
+/* Cycle status banner (shared _cycle_content.html partial) — rebalanced
+   into three sections (Month & Status | Total Employees | Total Pay)
+   spread EVENLY across the card's full width via justify-content:
+   space-between on the three top-level flex items (.cycle-banner-primary
+   + two .cycle-banner-stat-group's), instead of the Month/Status content
+   flex-growing to consume all the leftover space and leaving the two
+   stats squeezed into a cramped cluster on the far right. flex-wrap keeps
+   it from squeezing or overflowing on narrow widths. */
 .cycle-banner {
-    display: flex; align-items: center; gap: .9rem; flex-wrap: wrap;
+    display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; flex-wrap: wrap;
     border: 1px solid var(--sns-border); border-radius: 14px; background: var(--sns-surface);
-    padding: .85rem 1.25rem; margin-bottom: 1rem;
+    padding: .85rem 1.5rem; margin-bottom: 1rem;
 }
+/* Section 1: icon + month/status/counts — grouped as one flex item so
+   space-between treats it as a single section, matched in width/weight
+   against the two stat sections rather than free-flowing across the row. */
+.cycle-banner-primary { display: flex; align-items: center; gap: .9rem; min-width: 0; }
 .cycle-banner-icon {
     /* rem, not px — keeps this badge locked to the same scale as the rest
        of the design system at every zoom level, instead of drifting
@@ -136,7 +140,7 @@ h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align
 }
 .cycle-banner.pending .cycle-banner-icon { background: #fde8e8; color: #b42318; }
 .cycle-banner.saved .cycle-banner-icon { background: var(--sns-primary-soft); color: var(--sns-primary-dark); }
-.cycle-banner-main { flex: 1 1 15rem; min-width: 0; }
+.cycle-banner-main { min-width: 0; }
 .cycle-banner-heading { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
 .cycle-banner-month { font-weight: 700; font-size: 1.05rem; color: var(--sns-ink); }
 .cycle-banner-pill { display: inline-block; padding: .15rem .65rem; border-radius: 999px; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
@@ -154,10 +158,21 @@ h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align
    down too. */
 .cycle-banner-daterange { font-size: .8rem; color: var(--sns-muted); font-weight: 400; }
 .cycle-banner-sep { color: var(--sns-muted); }
+/* Sections 2 & 3: Total Employees / Total Pay — each its own flex item
+   (divider + stat together) so space-between spaces all three sections
+   evenly, with consistent vertical centering (align-items: center on the
+   parent) across all of them. */
+.cycle-banner-stat-group { display: flex; align-items: center; gap: 1.1rem; flex-shrink: 0; }
+.cycle-banner-stat { text-align: center; }
+.cycle-banner-stat-label { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--sns-muted); }
+.cycle-banner-stat-value { font-size: 1.3rem; font-weight: 800; color: var(--sns-ink); line-height: 1.2; }
+.cycle-banner-stat-divider { width: 1px; align-self: stretch; background: var(--sns-border); }
 @media (max-width: 480px) {
     .cycle-banner-month { order: 0; }
     .cycle-banner-pill { order: 1; }
     .cycle-banner-daterange { order: 2; flex-basis: 100%; }
+    .cycle-banner-stat-group { flex-basis: calc(50% - .625rem); justify-content: flex-start; margin-top: .3rem; }
+    .cycle-banner-stat { text-align: left; }
 }
 
 .selector-card { cursor: pointer; transition: box-shadow .15s ease; position: relative; }
@@ -271,7 +286,7 @@ h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align
 {% block content %}
 <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3 border-bottom">
     <div>
-        <h1 class="h2 mb-0"><i class="ri-wallet-3-line icon heading-icon me-2"></i>Payroll</h1>
+        <h1 class="h2 mb-0"><i class="ri-wallet-3-line icon page-title-icon"></i>Payroll</h1>
         <p class="text-muted small mb-0">Employees, Pay Calendars, and pay calculation — day-based salary, no hourly tracking.</p>
     </div>
     <div class="d-flex gap-2 align-items-center">
@@ -297,6 +312,15 @@ h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align
         <a href="{{ url_for('payroll.pay_calendars_history', pay_calendar=(pay_calendar_id if pay_calendar_id else 'none'), location=location_filter or None) }}"
            class="btn btn-outline-secondary" title="Pay Calendars History">
             <i class="ri-history-line icon me-1"></i>History
+        </a>
+        {# Employee Portal login email + password administration — deliberately
+           NOT part of the Staff module (moved here per the "Staff must not be
+           touched" scope rule); Payroll is where the rest of an employee's
+           portal-facing/self-service data already lives (Leave, Attendance,
+           the Employee Profile's pay/bank fields), so this fits the existing
+           structure rather than adding a new top-level nav item. #}
+        <a href="{{ url_for('payroll.employee_accounts') }}" class="btn btn-outline-secondary" title="Employee Accounts">
+            <i class="ri-shield-user-line icon me-1"></i>Employee Accounts
         </a>
     </div>
 </div>
@@ -399,6 +423,69 @@ h1 .icon.heading-icon { font-size: 23px; color: var(--sns-muted); vertical-align
                class="selector-popup-item {{ 'active' if location_filter == loc.id|string else '' }}">{{ loc.name }}</a>
             {% endfor %}
         </div>
+    </div>
+</div>
+
+
+<!-- Pending Leave Requests — employees' Employee Portal submissions awaiting
+     action. Always rendered (even when empty) so it's a consistent, reliable
+     place to check rather than something that appears/disappears. Reuses the
+     EXISTING approve_leave/reject_leave routes (routes/payroll.py) — the
+     same ones payroll/leave/index.html's own "Pending Requests" card already
+     calls — this only adds a second entry point to trigger them from. -->
+<div class="card payroll-card-row" id="pendingLeaveCard">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="card-title mb-0 section-header-label"><i class="ri-calendar-close-line icon me-2"></i>Pending Leave Requests</h5>
+        <div class="d-flex align-items-center gap-2">
+            {% if pending_leave_requests %}
+            <span class="badge status-badge-pending">{{ pending_leave_requests|length }} Pending</span>
+            {% endif %}
+            {# Leave Management is the full history view (all statuses,
+               filterable by employee/status/date) — this card only ever
+               shows what's still pending, so a decided request stays
+               reviewable there afterward instead of just disappearing. #}
+            <a href="{{ url_for('payroll.leave') }}" class="small">Leave Management &rarr;</a>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        {% if pending_leave_requests %}
+        <div class="list-group list-group-flush">
+            {% for r in pending_leave_requests %}
+            <div class="list-group-item d-flex justify-content-between align-items-start gap-3 flex-wrap" id="pendingLeaveRow-{{ r.id }}">
+                <div class="flex-grow-1">
+                    <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                        <strong>{{ r.employee_name }}</strong>
+                        <span class="badge" style="background-color: {{ r.color }}; color: white;">{{ r.leave_type_name }}</span>
+                    </div>
+                    <div class="text-muted small">
+                        {{ r.start_date.strftime('%b %d, %Y') }} &ndash; {{ r.end_date.strftime('%b %d, %Y') }}
+                        ({{ '%.0f'|format(r.total_days) }} day{{ 's' if r.total_days != 1 else '' }})
+                    </div>
+                    {% if r.reason %}
+                    <div class="text-muted small fst-italic mt-1">&ldquo;{{ r.reason }}&rdquo;</div>
+                    {% endif %}
+                </div>
+                <div class="d-flex gap-2 align-items-center action-btns">
+                    <button type="button" class="btn btn-sm btn-outline-success" onclick="approvePendingLeave('{{ r.id }}')"
+                            title="Approve leave request" data-testid="home-approve-btn-{{ r.id }}"
+                            aria-label="Approve leave request for {{ r.employee_name }}">
+                        <i class="ri-check-line icon" aria-hidden="true"></i> Approve
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="rejectPendingLeave('{{ r.id }}')"
+                            title="Reject leave request" data-testid="home-reject-btn-{{ r.id }}"
+                            aria-label="Reject leave request for {{ r.employee_name }}">
+                        <i class="ri-close-line icon" aria-hidden="true"></i> Reject
+                    </button>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-4">
+            <i class="ri-calendar-check-line icon" style="font-size: 40px; color: #dee2e6;"></i>
+            <p class="mt-2 mb-0 small">No pending leave requests.</p>
+        </div>
+        {% endif %}
     </div>
 </div>
 
@@ -642,6 +729,36 @@ wireSelectorPopup('locationCard', 'locationPopup');
     });
 })();
 
+// Pending Leave Requests card: Approve/Reject, calling the SAME
+// approve_leave/reject_leave routes payroll/leave/index.html's own pending
+// list already uses. A full reload (rather than a DOM removal) keeps this
+// in sync with every other stat on the page that a leave decision can
+// affect (e.g. an approved request feeding a Pay Calculator's Leave Days).
+function approvePendingLeave(requestId) {
+    if (!window.confirm('Approve this leave request?')) return;
+    fetch(`/payroll/leave/approve/${requestId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams()
+    }).then(function (r) {
+        if (r.ok) { window.location.reload(); }
+        else { window.alert('Error approving request.'); }
+    }).catch(function () { window.alert('Error approving request.'); });
+}
+
+function rejectPendingLeave(requestId) {
+    var comments = window.prompt('Please provide a reason for rejection (optional):');
+    if (comments === null) return;
+    fetch(`/payroll/leave/reject/${requestId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ comments: comments })
+    }).then(function (r) {
+        if (r.ok) { window.location.reload(); }
+        else { window.alert('Error rejecting request.'); }
+    }).catch(function () { window.alert('Error rejecting request.'); });
+}
+
 // If this page is restored from the browser's back/forward cache (bfcache
 // — e.g. hitting the physical Back button after navigating to Attendance/
 // Employee Profile/etc. and back), the browser can repaint the exact DOM
@@ -809,7 +926,12 @@ function setInnerHtmlAndRunScripts(container, html) {
     });
 }
 
-function openCalculator(cycleId, staffId, employeeName) {
+// originPage/locationFilter/cycleOrigin/histYear/histLocation are optional
+// pass-through state (same values _cycle_content.html's own "View" link
+// already carries) forwarded as query params so the calculator's own "View
+// Employee Profile" link (built server-side — see calculate_salary_form)
+// can send Employee Profile back to exactly this origin, not a fallback.
+function openCalculator(cycleId, staffId, employeeName, originPage, locationFilter, cycleOrigin, histYear, histLocation) {
     var modalHtml = '<div class="modal fade" id="calculatorModal" tabindex="-1" aria-hidden="true">' +
         '<div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">' +
         '<div class="modal-header"><h5 class="modal-title" id="calculatorModalLabel"><i class="ri-money-rupee-circle-line icon me-2"></i>Pay Calculator — ' + employeeName + '</h5>' +
@@ -823,7 +945,16 @@ function openCalculator(cycleId, staffId, employeeName) {
     var modal = new bootstrap.Modal(document.getElementById('calculatorModal'));
     modal.show();
 
-    fetch(`/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate`)
+    var params = new URLSearchParams();
+    if (originPage) params.set('origin_page', originPage);
+    if (locationFilter) params.set('location', locationFilter);
+    if (cycleOrigin) params.set('cycle_origin', cycleOrigin);
+    if (histYear) params.set('hist_year', histYear);
+    if (histLocation) params.set('hist_location', histLocation);
+    var qs = params.toString();
+    var url = `/payroll/payroll-cycles/${cycleId}/staff/${staffId}/calculate` + (qs ? '?' + qs : '');
+
+    fetch(url)
         .then(function (r) { return r.text(); })
         .then(function (html) { setInnerHtmlAndRunScripts(body, html); })
         .catch(function (err) {

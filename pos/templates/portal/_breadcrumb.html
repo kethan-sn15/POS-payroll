@@ -1,0 +1,19 @@
+{# Shared breadcrumb bar for Portal pages — same "Section › Page" pattern as
+   templates/payroll/_breadcrumb.html, adapted for the Portal's flatter,
+   single-level navigation (no per-record drill-down, so no back/forward
+   history-step buttons are needed here). `breadcrumbs` is a list of
+   {label, url} dicts built server-side by each route in routes/portal.py.
+   The last entry's `url` is falsy: it renders as the current,
+   non-clickable segment; every earlier entry renders as a real link. #}
+{% if breadcrumbs %}
+<nav class="portal-breadcrumb" aria-label="breadcrumb">
+    {% for crumb in breadcrumbs %}
+        {% if not loop.last and crumb.url %}
+            <a href="{{ crumb.url }}" class="portal-breadcrumb-link">{{ crumb.label }}</a>
+            <span class="portal-breadcrumb-sep" aria-hidden="true">&rsaquo;</span>
+        {% else %}
+            <span class="portal-breadcrumb-current" aria-current="page">{{ crumb.label }}</span>
+        {% endif %}
+    {% endfor %}
+</nav>
+{% endif %}
