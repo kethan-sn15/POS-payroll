@@ -3398,7 +3398,7 @@ def attendance():
     # The breadcrumb's "Payroll" segment is a direct, unconditional link to
     # Payroll home — not browser-history navigation. `home_pay_calendar`/
     # `home_expense_period` are pass-through state only (the values Home
-    # actually had selected when its "Log In/Out" card was clicked — see
+    # actually had selected when its "Clock In/Out" card was clicked — see
     # index.html) so that segment can restore them; `location` doubles as
     # both Attendance's own filter and Home's, so it's
     # reused as-is.
@@ -3437,7 +3437,7 @@ def attendance_updates():
     Deliberately narrow: returns ONLY rows whose attendance_records row
     changed after `since` (a kiosk scan can only ever check someone in/out,
     never mark On Leave/On Break — those are separate tables this endpoint
-    doesn't touch), and only the plain Logged In/Logged Out/Not Logged In
+    doesn't touch), and only the plain Clocked In/Clocked Out/Not Clocked In
     state. The frontend skips patching any row currently showing On
     Leave/On Break (data-clock-state on the <tr>, set at full-page-render
     time) rather than this endpoint trying to recompute that more complex,
@@ -3466,19 +3466,41 @@ def attendance_updates():
             except ValueError:
                 since = None
 
+    # server_time (echoed back by the frontend as the next poll's `since`)
+    # is deliberately read from the DATABASE's own clock, not effective_now
+    # (the app server's clock) — attendance_records.updated_at is populated
+    # by Postgres's own CURRENT_TIMESTAMP, so comparing it against a
+    # watermark from a different host's clock would silently and
+    # permanently drop an update on any poll tick where the app clock runs
+    # even slightly ahead of the DB clock. Both sides of every `since`
+    # comparison now come from the same clock. Naive (tzinfo stripped) to
+    # match the naive `updated_at`/`effective_now` domain used throughout
+    # this file.
+    #
+    # Snapshotted BEFORE the row query below, not after: a scan that writes
+    # to attendance_records in between would otherwise get an updated_at
+    # earlier than this poll's own "now", so it would (a) already have
+    # missed the row query that already ran and (b) be excluded from every
+    # future poll too, since the next `since` would be >= its updated_at —
+    # silently dropping that update forever. Snapshotting first guarantees
+    # any such write's updated_at is >= this poll's watermark, so it is
+    # correctly picked up on the very next poll instead.
+    db_now_row = execute_query_one("SELECT CURRENT_TIMESTAMP AS now")
+    server_time = (db_now_row['now'].replace(tzinfo=None)
+                   if db_now_row and db_now_row.get('now') else effective_now)
+
     loc_clause = 'AND s.location_id = %s' if location_filter else ''
-    params = (selected_date,) + ((location_filter,) if location_filter else ())
+    since_clause = 'AND ar.updated_at > %s' if since else ''
+    params = (selected_date,) + ((location_filter,) if location_filter else ()) + ((since,) if since else ())
     log_rows = execute_query(f"""
         SELECT ar.staff_id, ar.clock_in_time, ar.clock_out_time, ar.auto_closed, ar.updated_at
         FROM attendance_records ar
         JOIN staff s ON s.id = ar.staff_id
-        WHERE ar.record_date = %s {loc_clause}
+        WHERE ar.record_date = %s {loc_clause} {since_clause}
     """, params, fetch=True) or []
 
     updates = []
     for r in log_rows:
-        if since and r['updated_at'] and r['updated_at'] <= since:
-            continue
         total_hours = 0
         if r['clock_out_time']:
             total_hours = round((r['clock_out_time'] - r['clock_in_time']).total_seconds() / 3600, 2)
@@ -3496,7 +3518,7 @@ def attendance_updates():
             'working_hours': format_hrs_min(total_hours),
         })
 
-    return jsonify({'success': True, 'server_time': effective_now.isoformat(), 'updates': updates})
+    return jsonify({'success': True, 'server_time': server_time.isoformat(), 'updates': updates})
 
 
 def _is_on_leave(staff_id, on_date):

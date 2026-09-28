@@ -13,7 +13,7 @@
  * data-clock-state="normal" are ever touched (see attendance.html's
  * comment on that attribute) — a row currently showing On Leave/On Break
  * is left completely alone, since a poll response can only ever represent
- * a plain Logged In/Logged Out/Not Logged In state (attendance_records is
+ * a plain Clocked In/Clocked Out/Not Clocked In state (attendance_records is
  * the only table a kiosk scan can write to).
  */
 (function () {
@@ -30,9 +30,12 @@
     }
 
     function statusLabel(status) {
-        if (status === 'in') return 'Logged In';
-        if (status === 'out') return 'Logged Out';
-        return 'Not Logged In';
+        // Must exactly match the server-rendered badge text in
+        // templates/payroll/attendance.html's initial page load — this is
+        // what that same badge is live-patched to on the next poll tick.
+        if (status === 'in') return 'Clocked In';
+        if (status === 'out') return 'Clocked Out';
+        return 'Not Clocked In';
     }
 
     function applyUpdate(update) {
@@ -40,7 +43,7 @@
         if (!row) return; // e.g. a different location filter is active — nothing to patch
         if (row.getAttribute('data-clock-state') !== 'normal') return; // On Leave/On Break — never override
 
-        var cell = row.querySelector('[data-loginout-cell]');
+        var cell = row.querySelector('[data-clockinout-cell]');
         if (!cell) return;
 
         var badgeHtml = '<span class="badge clock-status-badge ' + statusBadgeClass(update.status) + '">'

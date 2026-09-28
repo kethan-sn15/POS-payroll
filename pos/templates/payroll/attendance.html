@@ -18,14 +18,14 @@
    base.html) — see that file's comment for the full rationale. */
 
 .att-table th, .att-table td { vertical-align: middle; }
-/* Log In/Out, Working Hours and On Leave all hold highly variable-length
-   content (a short "0 min" vs. a full "On Leave — Log In/Out disabled"
+/* Clock In/Out, Working Hours and On Leave all hold highly variable-length
+   content (a short "0 min" vs. a full "On Leave — Clock In/Out disabled"
    sentence, a bare badge vs. badge+button+timestamp+Clear log), which — on
    a plain auto-layout table — makes each column's own rendered width drift
    row to row as content changes length. A min-width keeps each column's
    width stable regardless of which row/state is showing, so the already-
    centered header and content never visually drift apart from each other. */
-.att-table .col-loginout { min-width: 11rem; }
+.att-table .col-clockinout { min-width: 11rem; }
 .att-table .col-hours { min-width: 6.5rem; }
 .att-table .col-onleave { min-width: 9rem; }
 
@@ -62,8 +62,8 @@
 
 .mutual-exclusion-note { font-size: .7rem; color: var(--sns-muted); }
 
-/* On Break — a 4th distinct hue alongside Logged In (green), Logged Out
-   (grey), Not Logged In (red) and On Leave (amber), so it never reads as
+/* On Break — a 4th distinct hue alongside Clocked In (green), Clocked Out
+   (grey), Not Clocked In (red) and On Leave (amber), so it never reads as
    any of those existing states at a glance. */
 .clock-status-break { background: #e7eefc; color: #1d4ed8; font-weight: 700; }
 </style>
@@ -74,7 +74,7 @@
     {% include 'payroll/_breadcrumb.html' %}
 
     <div class="mb-3 border-bottom pb-2">
-        <h1 class="h2 mb-0"><i class="ri-time-line icon page-title-icon"></i>Log In/Out — Attendance
+        <h1 class="h2 mb-0"><i class="ri-time-line icon page-title-icon"></i>Clock In/Out — Attendance
             <i class="ri-information-line payroll-info-icon" data-bs-toggle="tooltip" data-bs-placement="right"
                title="If someone is still clocked in after their shift ends, they're auto clocked-out at that time. If they never clocked in at all by shift end, that day is auto-marked On Leave instead. This check runs every time this page loads for today or an earlier date."></i>
         </h1>
@@ -132,14 +132,14 @@
                     <thead>
                         <tr>
                             <th>Employee ID</th><th>Name</th><th>Department</th><th>Shift</th><th>Location</th>
-                            <th class="text-center col-loginout">Log In/Out</th><th class="text-center col-hours">Working Hours</th>
+                            <th class="text-center col-clockinout">Clock In/Out</th><th class="text-center col-hours">Working Hours</th>
                             <th class="text-center col-onleave">On Leave</th><th class="text-center">Timesheet</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for r in rows %}
                         {# data-clock-state tells the live-poll JS (attendance-live.js)
-                           whether it's safe to patch this row's Log In/Out cell in
+                           whether it's safe to patch this row's Clock In/Out cell in
                            place: a poll tick only ever reflects a plain check-in/
                            check-out (attendance_records), never On Leave/On Break
                            (separate tables, untouched by a kiosk scan) — so a row
@@ -153,15 +153,15 @@
                             <td>{{ r.department_name or '—' }}</td>
                             <td>{{ (r.work_start_time|time12) + ' – ' + (r.work_end_time|time12) if r.work_start_time and r.work_end_time else 'Not set' }}</td>
                             <td>{{ r.location_name or '—' }}</td>
-                            <td class="text-center col-loginout" data-loginout-cell>
+                            <td class="text-center col-clockinout" data-clockinout-cell>
                                 <div class="d-inline-flex flex-column align-items-center gap-1">
                                     {% if r.on_leave %}
-                                    <span class="mutual-exclusion-note">On Leave — no Log In/Out today</span>
+                                    <span class="mutual-exclusion-note">On Leave — no Clock In/Out today</span>
                                     {% elif r.on_break %}
                                     <span class="badge clock-status-badge clock-status-break">On Break</span>
                                     {% else %}
                                     <span class="badge clock-status-badge {{ 'clock-status-in' if (r.log and not r.log.clock_out_time) else ('clock-status-out' if r.log else 'clock-status-pending') }}">
-                                        {{ 'Logged In' if (r.log and not r.log.clock_out_time) else ('Logged Out' if r.log else 'Not Logged In') }}
+                                        {{ 'Clocked In' if (r.log and not r.log.clock_out_time) else ('Clocked Out' if r.log else 'Not Clocked In') }}
                                     </span>
                                     {% endif %}
                                     {% if r.log %}
