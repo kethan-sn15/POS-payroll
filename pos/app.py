@@ -67,7 +67,7 @@ def create_app():
         init_leave_requests_applied_range_schema, init_portal_password_reset_schema,
         init_admin_password_schema, init_admin_password_reset_schema,
         init_remove_half_day_leave_data, init_portal_password_encryption_schema,
-        init_password_migration_backup_schema,
+        init_password_migration_backup_schema, init_attendance_scan_log_schema,
     )
     with app.app_context():
         init_security_schema_and_seed()
@@ -84,6 +84,10 @@ def create_app():
         init_remove_half_day_leave_data()
         init_portal_password_encryption_schema()
         init_password_migration_backup_schema()
+        # Barcode ID-card attendance scanning (login-page kiosk) — audit
+        # log + scan cooldown table. See database.py's own docstring on
+        # this function for why it's one table doing both jobs.
+        init_attendance_scan_log_schema()
 
     # Register blueprints
     from routes.auth import auth_bp
@@ -100,6 +104,7 @@ def create_app():
     from routes.users import users_bp
     from routes.machines import machines_bp, init_machines_schema, EIDLI_MACHINE_ID
     from routes.portal import portal_bp
+    from routes.attendance_kiosk import attendance_kiosk_bp
 
     # Role-based access control: lock management sections behind their module's
     # view permission. Must be attached before the blueprints are registered.
@@ -141,6 +146,14 @@ def create_app():
     # deny them the same way it denies every other module, which is not
     # what we want here: they SHOULD reach /portal/*, just nothing else).
     app.register_blueprint(portal_bp, url_prefix='/portal')
+    # Barcode attendance-scan kiosk (routes/attendance_kiosk.py) — no
+    # before_request guard registered here, deliberately: every route in
+    # this blueprint must work with NO login session at all (that's the
+    # whole point — marking attendance from the Portal login page before/
+    # without signing in). The blueprint itself never reads or writes
+    # `session`, so this can't accidentally widen into a login bypass for
+    # anything else. See that file's own module docstring.
+    app.register_blueprint(attendance_kiosk_bp)
 
     with app.app_context():
         init_machines_schema()

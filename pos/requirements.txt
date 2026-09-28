@@ -13,3 +13,9 @@ Pillow>=10.0.0
 google-genai>=0.3.0
 
 fpdf2
+
+# ID-card barcode generation (generate_id_cards.py) — Code128 encoding of
+# employee_id for the login-page attendance scanner (routes/
+# attendance_kiosk.py). Pure Python, renders via Pillow (already above),
+# no system binary required.
+python-barcode>=0.15.1

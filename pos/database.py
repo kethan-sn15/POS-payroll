@@ -623,6 +623,43 @@ def init_attendance_breaks_schema():
                   "ON attendance_breaks(staff_id, record_date);")
 
 
+def init_attendance_scan_log_schema():
+    """Barcode ID-card attendance scanning (login-page kiosk, routes/
+    attendance_kiosk.py) — every scan attempt is logged here, whether or
+    not it resulted in a write to attendance_records. This is the ONLY
+    table that endpoint writes to besides attendance_records itself; it
+    never touches staff, users, or any payroll table.
+
+    Two jobs, one table (deliberately, rather than a separate in-memory
+    cooldown): (1) an audit trail (employee_id_raw/staff_id/action/success/
+    source_ip/user_agent/created_at) for every attempt, including an
+    unrecognized or inactive card, so an abuse pattern is always
+    reconstructable after the fact; and (2) the per-employee scan cooldown
+    is READ from this table's own rows (see attendance_kiosk.py) rather
+    than kept in a Python-process dict, because this app runs multiple
+    gunicorn worker processes (see wsgi.py) — an in-memory cooldown would
+    only apply within whichever single worker happened to handle a given
+    request, not across all of them. staff_id is nullable (and left NULL)
+    for a scan whose employee_id_raw didn't match any real employee at
+    all, so a spoofed/garbage code is still fully logged."""
+    execute_query("""
+        CREATE TABLE IF NOT EXISTS attendance_scan_log (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            employee_id_raw VARCHAR(50) NOT NULL,
+            staff_id UUID REFERENCES staff(id),
+            action VARCHAR(20) NOT NULL,
+            success BOOLEAN NOT NULL,
+            source_ip VARCHAR(64),
+            user_agent TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    execute_query("CREATE INDEX IF NOT EXISTS idx_attendance_scan_log_employee_created "
+                  "ON attendance_scan_log(employee_id_raw, created_at);")
+    execute_query("CREATE INDEX IF NOT EXISTS idx_attendance_scan_log_ip_created "
+                  "ON attendance_scan_log(source_ip, created_at);")
+
+
 def init_leave_requests_applied_range_schema():
     """Part 5 — partial multi-day leave conflict resolution. When an
     employee has already logged real hours on the leading date(s) of a

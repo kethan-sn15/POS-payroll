@@ -49,6 +49,139 @@
         h1.h4 { color: var(--sns-ink); font-weight: 700; }
         .btn-primary { background: var(--sns-primary); border-color: var(--sns-primary); }
         .btn-primary:hover { background: var(--sns-primary-dark); border-color: var(--sns-primary-dark); }
+
+        /* Sign In / Mark Attendance tabs — side by side, same card, neither
+           replaces the other: the password form (#signInPanel) is untouched
+           markup/behavior, just hidden while #scanPanel is shown and vice
+           versa. Mark Attendance never requires signing in first — that's
+           the entire point of it living here instead of behind auth. */
+        .login-mode-tabs { display: flex; border: 1px solid var(--sns-border); border-radius: 10px; padding: .25rem; margin-bottom: 1.5rem; background: var(--sns-bg); }
+        .login-mode-tab { flex: 1; border: none; background: transparent; padding: .5rem .75rem; border-radius: 7px; font-size: .85rem; font-weight: 700; color: var(--sns-muted); }
+        .login-mode-tab.active { background: var(--sns-surface); color: var(--sns-ink); box-shadow: 0 1px 2px rgba(16,24,40,.08); }
+        #scanPanel { display: none; }
+
+        /* Camera view — styled like a real badge-scanner kiosk: a dark
+           viewport, a bracketed scan frame with an animated scan line
+           while actively looking for a code, and a small "Live" pill so
+           it's visually obvious the camera is genuinely active (not a
+           frozen/stalled feed) at a glance. */
+        .scan-video-wrap {
+            position: relative; width: 100%; aspect-ratio: 4 / 3; background: #10151f;
+            border-radius: 14px; overflow: hidden; margin-bottom: .75rem;
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 10px 28px rgba(16,24,40,.22);
+        }
+        .scan-video-wrap video { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+        .scan-live-pill {
+            position: absolute; top: .6rem; right: .6rem; display: flex; align-items: center; gap: .35rem;
+            background: rgba(16,21,31,.72); color: #d7f5ea; font-size: .68rem; font-weight: 700;
+            letter-spacing: .04em; text-transform: uppercase; padding: .3rem .6rem; border-radius: 999px;
+            backdrop-filter: blur(2px); z-index: 2;
+        }
+        .scan-live-dot { width: .45rem; height: .45rem; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 0 rgba(52,211,153,.6); animation: scan-live-pulse 1.6s ease-out infinite; }
+        .scan-video-wrap.is-result .scan-live-pill { opacity: 0; transition: opacity .2s; }
+        @keyframes scan-live-pulse {
+            0% { box-shadow: 0 0 0 0 rgba(52,211,153,.55); }
+            70% { box-shadow: 0 0 0 .4rem rgba(52,211,153,0); }
+            100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); }
+        }
+
+        /* Bracketed scan frame, centered — the familiar "align the code in
+           here" target, with a scan line sweeping the frame's height while
+           genuinely looking for a code. Both hidden the moment a result is
+           on screen (.is-result on the wrap), so the frame never sits
+           distractingly behind the confirmation overlay. */
+        .scan-frame { position: absolute; inset: 12% 16%; pointer-events: none; z-index: 1; transition: opacity .2s; }
+        .scan-video-wrap.is-result .scan-frame { opacity: 0; }
+        .scan-corner { position: absolute; width: 1.9rem; height: 1.9rem; border: 3px solid rgba(255,255,255,.85); }
+        .scan-corner.tl { top: 0; left: 0; border-right: none; border-bottom: none; border-top-left-radius: 8px; }
+        .scan-corner.tr { top: 0; right: 0; border-left: none; border-bottom: none; border-top-right-radius: 8px; }
+        .scan-corner.bl { bottom: 0; left: 0; border-right: none; border-top: none; border-bottom-left-radius: 8px; }
+        .scan-corner.br { bottom: 0; right: 0; border-left: none; border-top: none; border-bottom-right-radius: 8px; }
+        .scan-line {
+            position: absolute; left: 4%; right: 4%; top: 0; height: 2px;
+            background: linear-gradient(90deg, transparent, #34d399, transparent);
+            box-shadow: 0 0 6px 1px rgba(52,211,153,.7);
+            animation: scan-line-sweep 2.1s ease-in-out infinite;
+        }
+        @keyframes scan-line-sweep {
+            0%, 100% { top: 2%; }
+            50% { top: 96%; }
+        }
+
+        /* Result overlay — covers the live feed for the confirmation
+           window (5s) rather than a small banner above it, so "was
+           attendance actually marked?" reads unambiguously at a glance,
+           the way a real kiosk/turnstile screen would show it. The video
+           keeps running behind it the whole time; nothing is paused. */
+        .scan-result-overlay {
+            position: absolute; inset: 0; z-index: 3; display: none;
+            flex-direction: column; align-items: center; justify-content: center; text-align: center;
+            padding: 1.25rem; gap: .35rem; background: rgba(9,13,20,.86); backdrop-filter: blur(1px);
+        }
+        .scan-video-wrap.is-result .scan-result-overlay { display: flex; }
+        .scan-result-icon {
+            width: 4rem; height: 4rem; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            font-size: 2rem; margin-bottom: .4rem; animation: scan-result-pop .25s ease-out;
+        }
+        @keyframes scan-result-pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        .scan-result-icon.ok { background: rgba(52,211,153,.16); color: #34d399; box-shadow: 0 0 0 3px rgba(52,211,153,.25); }
+        .scan-result-icon.warn { background: rgba(245,182,66,.18); color: #f5b642; box-shadow: 0 0 0 3px rgba(245,182,66,.25); }
+        .scan-result-icon.err { background: rgba(248,113,113,.18); color: #f87171; box-shadow: 0 0 0 3px rgba(248,113,113,.25); }
+        .scan-result-title { font-size: 1.15rem; font-weight: 800; color: #fff; }
+        .scan-result-subtitle { font-size: .85rem; color: #cbd5e1; max-width: 22rem; }
+
+        /* Countdown ring (top-right of the result overlay) — depletes over
+           the 5s confirmation window so "why is this just sitting here" has
+           a visible answer, and shows the exact seconds left. --pct (0-100,
+           set from JS) is the fraction of the window STILL remaining; the
+           ring visually empties as it counts down. Purely decorative on its
+           own — the actual dismiss timing lives in JS, this only reflects it. */
+        .scan-result-countdown {
+            position: absolute; top: .7rem; right: .7rem; z-index: 4;
+            width: 2.15rem; height: 2.15rem; border-radius: 50%;
+            background: conic-gradient(#34d399 calc(var(--pct, 100) * 1%), rgba(255,255,255,.18) 0);
+            display: flex; align-items: center; justify-content: center;
+            transition: background .1s linear;
+        }
+        .scan-result-countdown span {
+            width: 1.65rem; height: 1.65rem; border-radius: 50%; background: rgba(9,13,20,.92);
+            color: #fff; font-size: .72rem; font-weight: 800;
+            display: flex; align-items: center; justify-content: center;
+        }
+
+        /* Skip button (top-left of the result overlay) — dismisses the
+           confirmation early and returns straight to live scanning, for
+           back-to-back scans (a shift-change queue) without waiting out
+           the full window every time. */
+        .scan-skip-btn {
+            position: absolute; top: .7rem; left: .7rem; z-index: 4;
+            display: flex; align-items: center; gap: .3rem;
+            background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.3);
+            border-radius: 999px; padding: .32rem .7rem .32rem .6rem; font-size: .7rem; font-weight: 700;
+        }
+        .scan-skip-btn:hover, .scan-skip-btn:focus-visible { background: rgba(255,255,255,.26); }
+        .scan-skip-btn:active { background: rgba(255,255,255,.34); }
+
+        .scan-hint { font-size: .78rem; color: var(--sns-muted); text-align: center; }
+
+        /* Live clock — a real, ticking (per-second) date/time display above
+           the camera, so it's visibly obvious this is a live kiosk reading
+           the actual current moment, not a static page. Purely a display —
+           it does not determine what time gets recorded; the server's own
+           clock (routes/attendance_kiosk.py's _effective_now()) is always
+           the source of truth for the timestamp actually saved. Roboto
+           (already loaded) + tabular-nums keeps digit widths stable frame
+           to frame instead of the layout jittering as digits change. */
+        .scan-clock { text-align: center; margin-bottom: .85rem; }
+        .scan-clock-time {
+            font-size: 1.85rem; font-weight: 800; color: var(--sns-ink); letter-spacing: .01em;
+            font-variant-numeric: tabular-nums; line-height: 1.15;
+        }
+        .scan-clock-date {
+            font-size: .72rem; font-weight: 700; color: var(--sns-muted);
+            text-transform: uppercase; letter-spacing: .05em;
+        }
     </style>
 </head>
 <body>
@@ -60,8 +193,15 @@
             <span class="login-brand-title">Sip &amp; Snack</span>
             <span class="login-brand-subtitle">Employee Portal</span>
         </div>
-        <h1 class="h4 text-center mb-1">Sign In</h1>
-        <p class="text-muted text-center mb-4">Sign in with your work email and password.</p>
+
+        <div class="login-mode-tabs" role="tablist">
+            <button type="button" class="login-mode-tab active" id="signInTabBtn" role="tab" aria-selected="true" aria-controls="signInPanel">
+                <i class="ri-login-circle-line icon me-1"></i>Sign In
+            </button>
+            <button type="button" class="login-mode-tab" id="scanTabBtn" role="tab" aria-selected="false" aria-controls="scanPanel">
+                <i class="ri-barcode-line icon me-1"></i>Mark Attendance
+            </button>
+        </div>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
@@ -71,32 +211,97 @@
             {% endif %}
         {% endwith %}
 
-        <form method="POST" action="{{ url_for('portal.login') }}">
-            <div class="mb-3">
-                <label for="email" class="form-label">Email</label>
-                <input type="email" class="form-control" id="email" name="email" required autofocus autocomplete="username">
+        <div id="signInPanel" role="tabpanel">
+            <h1 class="h4 text-center mb-1">Sign In</h1>
+            <p class="text-muted text-center mb-4">Sign in with your work email and password.</p>
+
+            <form method="POST" action="{{ url_for('portal.login') }}">
+                <div class="mb-3">
+                    <label for="email" class="form-label">Email</label>
+                    <input type="email" class="form-control" id="email" name="email" required autofocus autocomplete="username">
+                </div>
+                <div class="mb-4">
+                    <label for="password" class="form-label">Password</label>
+                    <div class="input-group">
+                        <input type="password" class="form-control" id="password" name="password" required autocomplete="current-password">
+                        <button type="button" class="btn btn-outline-secondary" data-password-toggle="password" aria-label="Show password" aria-pressed="false">
+                            <i class="ri-eye-line icon"></i>
+                        </button>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary w-100"><i class="ri-login-circle-line icon me-2"></i>Sign In</button>
+            </form>
+
+            <p class="text-center mt-3 mb-0">
+                <a href="{{ url_for('portal.forgot_password') }}" class="small">Forgot password?</a>
+            </p>
+
+            <p class="text-center text-muted small mt-4 mb-0">
+                Trouble signing in? Contact your administrator.<br>
+                <a href="{{ url_for('auth.login') }}" class="text-muted">Admin login &rarr;</a>
+            </p>
+        </div>
+
+        {# Mark Attendance — no session, no password, reachable by anyone at
+           this scanner. Camera only ever starts once this panel is actually
+           shown (see attendance-scan.js); it never opens on a normal
+           Sign In visit to this same page. #}
+        <div id="scanPanel" role="tabpanel">
+            <h1 class="h4 text-center mb-1">Mark Attendance</h1>
+            <p class="text-muted text-center mb-3">Align your ID card's barcode within the frame.</p>
+
+            {# Live clock — ticks every second via attendance-scan.js. Display
+               only; the actual recorded clock-in/out time always comes from
+               the server's own clock (routes/attendance_kiosk.py), never
+               from this element or the browser's clock. #}
+            <div class="scan-clock" aria-live="off">
+                <div class="scan-clock-time" id="scanClockTime">--:--:--</div>
+                <div class="scan-clock-date" id="scanClockDate">&nbsp;</div>
             </div>
-            <div class="mb-4">
-                <label for="password" class="form-label">Password</label>
-                <div class="input-group">
-                    <input type="password" class="form-control" id="password" name="password" required autocomplete="current-password">
-                    <button type="button" class="btn btn-outline-secondary" data-password-toggle="password" aria-label="Show password" aria-pressed="false">
-                        <i class="ri-eye-line icon"></i>
+
+            <div class="scan-video-wrap" id="scanVideoWrap">
+                <video id="scanVideo" autoplay playsinline muted></video>
+
+                <div class="scan-frame" id="scanFrame">
+                    <span class="scan-corner tl"></span>
+                    <span class="scan-corner tr"></span>
+                    <span class="scan-corner bl"></span>
+                    <span class="scan-corner br"></span>
+                    <div class="scan-line"></div>
+                </div>
+
+                <div class="scan-live-pill" id="scanLivePill">
+                    <span class="scan-live-dot"></span>Live
+                </div>
+
+                {# Shown for RESULT_DISPLAY_MS (5s — see attendance-scan.js)
+                   over the still-running camera feed, so whether
+                   attendance was actually marked is unambiguous, the way
+                   a real kiosk/turnstile confirmation screen reads. The
+                   countdown ring/skip button both dismiss to the exact
+                   same "back to live scanning" state — skip is just that
+                   dismissal happening early instead of at 0s. #}
+                <div class="scan-result-overlay" id="scanResultOverlay">
+                    <button type="button" class="scan-skip-btn" id="scanSkipBtn" aria-label="Skip wait and scan next card now">
+                        <i class="ri-skip-forward-fill icon"></i>Skip
                     </button>
+                    <div class="scan-result-countdown" id="scanResultCountdown" aria-hidden="true">
+                        <span id="scanResultCountdownNum">5</span>
+                    </div>
+                    <div class="scan-result-icon" id="scanResultIcon"></div>
+                    <div class="scan-result-title" id="scanResultTitle"></div>
+                    <div class="scan-result-subtitle" id="scanResultSubtitle"></div>
                 </div>
             </div>
-            <button type="submit" class="btn btn-primary w-100"><i class="ri-login-circle-line icon me-2"></i>Sign In</button>
-        </form>
+            <p id="scanHint" class="scan-hint mb-3">Starting camera…</p>
 
-        <p class="text-center mt-3 mb-0">
-            <a href="{{ url_for('portal.forgot_password') }}" class="small">Forgot password?</a>
-        </p>
-
-        <p class="text-center text-muted small mt-4 mb-0">
-            Trouble signing in? Contact your administrator.<br>
-            <a href="{{ url_for('auth.login') }}" class="text-muted">Admin login &rarr;</a>
-        </p>
+            <button type="button" class="btn btn-outline-secondary w-100" id="scanBackBtn">
+                <i class="ri-arrow-left-line icon me-1"></i>Back to Sign In
+            </button>
+        </div>
     </div>
+
+    <script src="{{ url_for('static', filename='vendor/zxing/zxing-browser.min.js') }}"></script>
     <script>
         document.querySelectorAll('[data-password-toggle]').forEach(function (btn) {
             btn.addEventListener('click', function () {
@@ -109,6 +314,30 @@
                 btn.setAttribute('aria-pressed', String(showing));
                 btn.setAttribute('aria-label', showing ? 'Hide password' : 'Show password');
             });
+        });
+    </script>
+    <script src="{{ url_for('static', filename='js/attendance-scan.js') }}"></script>
+    <script>
+        AttendanceScan.init({
+            scanUrl: '{{ url_for("attendance_kiosk.scan") }}',
+            signInTabBtn: document.getElementById('signInTabBtn'),
+            scanTabBtn: document.getElementById('scanTabBtn'),
+            signInPanel: document.getElementById('signInPanel'),
+            scanPanel: document.getElementById('scanPanel'),
+            videoEl: document.getElementById('scanVideo'),
+            videoWrapEl: document.getElementById('scanVideoWrap'),
+            livePillEl: document.getElementById('scanLivePill'),
+            hintEl: document.getElementById('scanHint'),
+            resultOverlayEl: document.getElementById('scanResultOverlay'),
+            resultIconEl: document.getElementById('scanResultIcon'),
+            resultTitleEl: document.getElementById('scanResultTitle'),
+            resultSubtitleEl: document.getElementById('scanResultSubtitle'),
+            resultCountdownRingEl: document.getElementById('scanResultCountdown'),
+            resultCountdownNumEl: document.getElementById('scanResultCountdownNum'),
+            skipBtn: document.getElementById('scanSkipBtn'),
+            backBtn: document.getElementById('scanBackBtn'),
+            clockTimeEl: document.getElementById('scanClockTime'),
+            clockDateEl: document.getElementById('scanClockDate'),
         });
     </script>
 </body>

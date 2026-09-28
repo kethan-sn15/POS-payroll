@@ -21,33 +21,39 @@
             {# Real logged hours AND an approved leave both stand for today —
                routes/portal.py's today_is_conflict, mirroring
                routes/payroll.py's approve_leave never overwriting either
-               fact. Log Out (below) stays enabled if still clocked in. #}
+               fact. Clock Out (below) stays enabled if still clocked in.
+               "Clocked"/"Clocked In"/"Clocked Out"/"Clock In"/"Clock Out"
+               throughout this block (not "Logged"/"Log In"/"Log Out") —
+               that wording is reserved for account sign-in/out
+               (portal.login/portal.logout), a completely separate action
+               from this page's attendance clock; using near-identical
+               wording for both was a confirmed source of confusion. #}
             <div class="fs-4 fw-bold" style="color: var(--sns-primary-dark);">
-                <i class="ri-time-line icon me-1"></i>Logged {{ today_hours|hrs_min }}{{ ' so far' if not log.clock_out_time else '' }}
+                <i class="ri-time-line icon me-1"></i>Clocked {{ today_hours|hrs_min }}{{ ' so far' if not log.clock_out_time else '' }}
             </div>
             <div class="small" style="color:#6b4e0f;"><i class="ri-calendar-close-line icon me-1"></i>Leave approved for today</div>
             {% elif on_leave_today %}
             <div class="fs-4 fw-bold" style="color:#6b4e0f;"><i class="ri-calendar-close-line icon me-1"></i>On Leave</div>
             {% elif log and log.clock_out_time %}
-            <div class="fs-4 fw-bold text-muted"><i class="ri-checkbox-circle-line icon me-1"></i>Logged Out</div>
+            <div class="fs-4 fw-bold text-muted"><i class="ri-checkbox-circle-line icon me-1"></i>Clocked Out</div>
             <div class="text-muted small">{{ log.clock_in_time|time12 }} – {{ log.clock_out_time|time12 }} · {{ today_hours|hrs_min }}</div>
             {% elif on_break_today %}
             <div class="fs-4 fw-bold" style="color:#1d4ed8;"><i class="ri-cup-line icon me-1"></i>On Break</div>
             <div class="text-muted small">Since {{ log.clock_in_time|time12 }} · {{ today_hours|hrs_min }} so far (break time excluded)</div>
             {% elif log %}
-            <div class="fs-4 fw-bold" style="color: var(--sns-primary-dark);"><i class="ri-time-line icon me-1"></i>Logged In</div>
+            <div class="fs-4 fw-bold" style="color: var(--sns-primary-dark);"><i class="ri-time-line icon me-1"></i>Clocked In</div>
             <div class="text-muted small">Since {{ log.clock_in_time|time12 }} · {{ today_hours|hrs_min }} so far</div>
             {% else %}
-            <div class="fs-4 fw-bold text-muted"><i class="ri-close-circle-line icon me-1"></i>Not Logged In</div>
+            <div class="fs-4 fw-bold text-muted"><i class="ri-close-circle-line icon me-1"></i>Not Clocked In</div>
             {% endif %}
         </div>
         <div class="d-flex gap-2">
             {% if log and log.clock_out_time %}
             <button type="button" class="btn btn-outline-secondary" disabled>Done for today</button>
             {% elif log %}
-            {# Already clocked in today (conflict or not) — Log Out is NEVER
+            {# Already clocked in today (conflict or not) — Clock Out is NEVER
                disabled just because today is also On Leave; only a FRESH
-               Log In (no existing record yet) is blocked by On Leave,
+               Clock In (no existing record yet) is blocked by On Leave,
                matching attendance_clock()'s own backend rule. #}
             {% if on_break_today %}
             <form method="POST" action="{{ url_for('portal.break_end') }}">
@@ -59,13 +65,13 @@
             </form>
             {% endif %}
             <form method="POST" action="{{ url_for('portal.attendance_clock') }}">
-                <button type="submit" class="btn btn-primary btn-lg"><i class="ri-logout-circle-line icon me-2"></i>Log Out</button>
+                <button type="submit" class="btn btn-primary btn-lg"><i class="ri-logout-circle-line icon me-2"></i>Clock Out</button>
             </form>
             {% elif on_leave_today %}
             <button type="button" class="btn btn-outline-secondary" disabled>On Leave — disabled</button>
             {% else %}
             <form method="POST" action="{{ url_for('portal.attendance_clock') }}">
-                <button type="submit" class="btn btn-primary btn-lg"><i class="ri-login-circle-line icon me-2"></i>Log In</button>
+                <button type="submit" class="btn btn-primary btn-lg"><i class="ri-login-circle-line icon me-2"></i>Clock In</button>
             </form>
             {% endif %}
         </div>
@@ -124,12 +130,12 @@
                                into a single overwritten badge (see
                                routes/portal.py's is_conflict / the admin-side
                                attendance_leave_conflicts this mirrors). #}
-                            <span class="badge" style="background: var(--sns-primary-soft); color: var(--sns-primary-dark);">Logged</span>
+                            <span class="badge" style="background: var(--sns-primary-soft); color: var(--sns-primary-dark);">Clocked</span>
                             <span class="badge" style="background:#fdf2e3; color:#6b4e0f;">Leave Approved</span>
                             {% elif d.is_leave %}
                             <span class="badge" style="background:#fdf2e3; color:#6b4e0f;">On Leave</span>
                             {% elif d.logged %}
-                            <span class="badge" style="background: var(--sns-primary-soft); color: var(--sns-primary-dark);">Logged</span>
+                            <span class="badge" style="background: var(--sns-primary-soft); color: var(--sns-primary-dark);">Clocked</span>
                             {% else %}
                             <span class="text-muted">—</span>
                             {% endif %}

@@ -17,6 +17,11 @@ node_modules/
 # Database backups
 pos/backups/
 
+# Generated employee ID card images (generate_id_cards.py) — each barcode is
+# effectively an access credential for that employee's attendance scan, so
+# these must never be committed.
+pos/id_cards/
+
 # Virtual environments
 venv/
 .venv/

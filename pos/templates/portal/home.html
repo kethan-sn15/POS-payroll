@@ -16,20 +16,23 @@
                 {% if today_is_conflict %}
                 {# Real logged hours AND an approved leave for today both stand —
                    neither is silently overwritten (see routes/portal.py's
-                   today_is_conflict). Log Out stays enabled below (the "Go to
-                   My Attendance" link), never a disabled "On Leave" state. #}
-                <div class="fs-5 fw-bold" style="color: var(--sns-primary-dark);"><i class="ri-time-line icon me-1"></i>Logged {{ today_hours|hrs_min }}{{ ' so far' if not log.clock_out_time else '' }}</div>
+                   today_is_conflict). Clock Out stays enabled below (the "Go to
+                   My Attendance" link), never a disabled "On Leave" state.
+                   "Clocked"/"Clocked In"/"Clocked Out" throughout this block
+                   (not "Logged") — reserved for account sign-in/out instead,
+                   so the two concepts read as clearly different actions. #}
+                <div class="fs-5 fw-bold" style="color: var(--sns-primary-dark);"><i class="ri-time-line icon me-1"></i>Clocked {{ today_hours|hrs_min }}{{ ' so far' if not log.clock_out_time else '' }}</div>
                 <div class="small" style="color:#6b4e0f;"><i class="ri-calendar-close-line icon me-1"></i>Leave approved for today</div>
                 {% elif on_leave_today %}
                 <div class="fs-5 fw-bold" style="color:#6b4e0f;"><i class="ri-calendar-close-line icon me-1"></i>On Leave</div>
                 {% elif log and log.clock_out_time %}
-                <div class="fs-5 fw-bold text-muted"><i class="ri-checkbox-circle-line icon me-1"></i>Logged Out</div>
+                <div class="fs-5 fw-bold text-muted"><i class="ri-checkbox-circle-line icon me-1"></i>Clocked Out</div>
                 {% elif on_break_today %}
                 <div class="fs-5 fw-bold" style="color:#1d4ed8;"><i class="ri-cup-line icon me-1"></i>On Break</div>
                 {% elif log %}
-                <div class="fs-5 fw-bold" style="color: var(--sns-primary-dark);"><i class="ri-time-line icon me-1"></i>Logged In</div>
+                <div class="fs-5 fw-bold" style="color: var(--sns-primary-dark);"><i class="ri-time-line icon me-1"></i>Clocked In</div>
                 {% else %}
-                <div class="fs-5 fw-bold text-muted"><i class="ri-close-circle-line icon me-1"></i>Not Logged In</div>
+                <div class="fs-5 fw-bold text-muted"><i class="ri-close-circle-line icon me-1"></i>Not Clocked In</div>
                 {% endif %}
                 <div class="d-flex gap-2 mt-3 flex-wrap">
                     <a href="{{ url_for('portal.attendance') }}" class="btn btn-primary btn-sm">

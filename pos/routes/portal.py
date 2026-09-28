@@ -97,9 +97,19 @@ def login():
     existing employee-role guard (this blueprint's portal_login_required,
     plus payroll_access_guard/require_module_view on every other module)
     keeps working completely unchanged for a password-authenticated
-    session, with zero new authorization logic to get wrong."""
-    if session.get('authenticated') and current_user_role() == ROLE_EMPLOYEE:
-        return redirect(url_for('portal.home'))
+    session, with zero new authorization logic to get wrong.
+
+    Deliberately does NOT redirect an already-authenticated employee away
+    to portal.home. This page also hosts the barcode "Mark Attendance"
+    kiosk scanner (static/js/attendance-scan.js) — an unauthenticated
+    widget meant to work on a shared device regardless of who (if anyone)
+    is currently logged in on it. An auto-redirect here made that scanner
+    completely unreachable any time an employee session was already active
+    in that browser (e.g. a second tab, or someone who forgot to sign out)
+    — confirmed via a real browser test: opening this URL in a new tab
+    while logged in landed on the portal dashboard instead of the login/
+    scan page. Harmless to leave reachable while logged in: submitting the
+    form again just re-authenticates the same session."""
 
     if request.method == 'POST':
         email = (request.form.get('email') or '').strip().lower()
@@ -174,7 +184,15 @@ def logout():
     never write a user_sessions row in the first place (that logging only
     happens in the Google OAuth callback)."""
     session.clear()
-    flash('You have been logged out.', 'info')
+    # "Signed out" (account session), never "Logged out" — that wording is
+    # reserved for the Clock In/Out attendance action below, which this
+    # route has nothing to do with. Before this rename, both used
+    # "Logged out"-shaped text (this route's own flash, plus
+    # attendance_clock's 'Logged out successfully.'), which read as the
+    # same event even though ending your session and clocking out for the
+    # day are completely independent — confirmed as the actual source of
+    # confusion this was fixed for.
+    flash('You have been signed out.', 'info')
     return redirect(url_for('portal.login'))
 
 
@@ -254,7 +272,7 @@ def reset_password():
                 success=True, metadata={'method': 'otp_self_reset'},
             )
             send_password_changed_email(email, 'Employee Portal')
-            flash('Password reset successfully. You can now log in with your new password.', 'success')
+            flash('Password reset successfully. You can now sign in with your new password.', 'success')
             return redirect(url_for('portal.login'))
 
     return render_template('portal/reset_password.html', email=request.args.get('email', ''))
@@ -494,8 +512,8 @@ def attendance():
         d += timedelta(days=1)
 
     # Today-specific conflict: real logged hours today AND today covered by
-    # an approved leave/On Leave mark — drives the composite "Logged Xh Ym
-    # so far — Leave approved for today" status text and keeps Log Out
+    # an approved leave/On Leave mark — drives the composite "Clocked In Xh
+    # Ym so far — Leave approved for today" status text and keeps Clock Out
     # enabled instead of showing the disabled "On Leave" button (Step 3).
     today_is_conflict = on_leave_today and log is not None
 
@@ -512,12 +530,21 @@ def attendance():
 @portal_bp.route('/attendance/clock', methods=['POST'])
 @portal_login_required
 def attendance_clock():
-    """Log In / Log Out for the CURRENT session's own staff_id only — the
-    exact same one-pair-per-day logic as payroll.attendance_clock
+    """Clock In / Clock Out for the CURRENT session's own staff_id only —
+    the exact same one-pair-per-day logic as payroll.attendance_clock
     (routes/payroll.py), reimplemented here (not reused directly) because
     that route takes staff_id from the URL: whitelisting it into
     PAYROLL_SELF_SERVICE_ENDPOINTS would let any employee act on ANY
-    staff_id. This version never reads staff_id from the request at all."""
+    staff_id. This version never reads staff_id from the request at all.
+
+    Deliberately worded "Clock In/Out" everywhere (buttons, badges, these
+    flash messages) rather than "Log In/Out" — this attendance action is
+    otherwise easy to confuse with actually signing in/out of the account
+    (portal.login/portal.logout, unrelated to this route and to
+    attendance_records entirely), especially since the sidebar's own
+    account-logout link used to read just "Logout". Confirmed as a real
+    source of confusion; "Sign In/Out" is now reserved for the account,
+    "Clock In/Out" for this."""
     staff_id = _current_staff_id()
     now = _effective_now()
     target_date = now.date()
@@ -526,23 +553,23 @@ def attendance_clock():
         (staff_id, target_date))
 
     if existing and existing['clock_out_time']:
-        flash('You are already logged out for today.', 'warning')
+        flash('You are already clocked out for today.', 'warning')
         return redirect(url_for('portal.attendance'))
 
     if not existing and _is_on_leave(staff_id, target_date):
-        flash('You are marked On Leave today — Log In is disabled. Contact an administrator if this is a mistake.', 'error')
+        flash('You are marked On Leave today — Clock In is disabled. Contact an administrator if this is a mistake.', 'error')
         return redirect(url_for('portal.attendance'))
 
     if existing:
         execute_query(
             "UPDATE attendance_records SET clock_out_time = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
             (now, existing['id']))
-        flash('Logged out successfully.', 'success')
+        flash('Clocked out successfully.', 'success')
     else:
         execute_query(
             "INSERT INTO attendance_records (staff_id, record_date, clock_in_time) VALUES (%s, %s, %s)",
             (staff_id, target_date, now))
-        flash('Logged in successfully.', 'success')
+        flash('Clocked in successfully.', 'success')
 
     return redirect(url_for('portal.attendance'))
 
@@ -562,7 +589,7 @@ def break_start():
         "SELECT id, clock_out_time FROM attendance_records WHERE staff_id = %s AND record_date = %s",
         (staff_id, today))
     if not log or log['clock_out_time']:
-        flash('You must be logged in to start a break.', 'error')
+        flash('You must be clocked in to start a break.', 'error')
         return redirect(url_for('portal.attendance'))
 
     if _current_break_open(staff_id, today):
@@ -579,7 +606,7 @@ def break_start():
 @portal_bp.route('/break/end', methods=['POST'])
 @portal_login_required
 def break_end():
-    """End the current On Break period — status returns to Logged In
+    """End the current On Break period — status returns to Clocked In
     (still clocked in, just resumed; see Part 6, point 19)."""
     staff_id = _current_staff_id()
     now = _effective_now()
@@ -591,7 +618,7 @@ def break_end():
         return redirect(url_for('portal.attendance'))
 
     execute_query("UPDATE attendance_breaks SET break_end = %s WHERE id = %s", (now, open_break['id']))
-    flash('Break ended — you are Logged In again.', 'success')
+    flash('Break ended — you are Clocked In again.', 'success')
     return redirect(url_for('portal.attendance'))
 
 

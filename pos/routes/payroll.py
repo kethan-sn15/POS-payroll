@@ -3419,6 +3419,86 @@ def attendance():
                             home_pay_calendar=home_pay_calendar, home_expense_period=home_expense_period)
 
 
+@payroll_bp.route('/attendance/updates')
+@login_required
+def attendance_updates():
+    """Polling endpoint for the Attendance dashboard's live-refresh JS
+    (static/js/attendance-live.js) — the "real-time reflection" piece of
+    the barcode kiosk feature (Step 2 design), so a scan made at the
+    login-page scanner shows up here without a manual page reload. No
+    sockets/SSE exist anywhere in this codebase, so polling is the simplest
+    fit — this is the only new piece of infrastructure it needed.
+
+    Behind the exact same @login_required + payroll_bp's payroll_access_guard
+    (app.py) as every other route in this blueprint — unlike the kiosk scan
+    endpoint itself (routes/attendance_kiosk.py), which is unauthenticated
+    by design, this dashboard stays admin-only like the rest of Payroll.
+
+    Deliberately narrow: returns ONLY rows whose attendance_records row
+    changed after `since` (a kiosk scan can only ever check someone in/out,
+    never mark On Leave/On Break — those are separate tables this endpoint
+    doesn't touch), and only the plain Logged In/Logged Out/Not Logged In
+    state. The frontend skips patching any row currently showing On
+    Leave/On Break (data-clock-state on the <tr>, set at full-page-render
+    time) rather than this endpoint trying to recompute that more complex,
+    multi-source derived state on every poll tick."""
+    location_filter = (request.args.get('location') or '').strip()
+    date_param = request.args.get('date')
+    since_param = request.args.get('since')
+
+    effective_now = _effective_now()
+    today = effective_now.date()
+    if date_param:
+        try:
+            selected_date = datetime.strptime(date_param, '%Y-%m-%d').date()
+        except ValueError:
+            selected_date = today
+    else:
+        selected_date = today
+
+    since = None
+    if since_param:
+        try:
+            since = datetime.strptime(since_param, '%Y-%m-%dT%H:%M:%S.%f')
+        except ValueError:
+            try:
+                since = datetime.strptime(since_param, '%Y-%m-%dT%H:%M:%S')
+            except ValueError:
+                since = None
+
+    loc_clause = 'AND s.location_id = %s' if location_filter else ''
+    params = (selected_date,) + ((location_filter,) if location_filter else ())
+    log_rows = execute_query(f"""
+        SELECT ar.staff_id, ar.clock_in_time, ar.clock_out_time, ar.auto_closed, ar.updated_at
+        FROM attendance_records ar
+        JOIN staff s ON s.id = ar.staff_id
+        WHERE ar.record_date = %s {loc_clause}
+    """, params, fetch=True) or []
+
+    updates = []
+    for r in log_rows:
+        if since and r['updated_at'] and r['updated_at'] <= since:
+            continue
+        total_hours = 0
+        if r['clock_out_time']:
+            total_hours = round((r['clock_out_time'] - r['clock_in_time']).total_seconds() / 3600, 2)
+        elif selected_date == today:
+            elapsed = (effective_now - r['clock_in_time']).total_seconds()
+            total_hours = round(max(0, elapsed) / 3600, 2)
+        break_total = _break_hours_by_date(r['staff_id'], selected_date, selected_date, effective_now).get(selected_date, 0.0)
+        total_hours = round(max(0.0, total_hours - break_total), 2)
+
+        updates.append({
+            'staff_id': str(r['staff_id']),
+            'status': 'in' if not r['clock_out_time'] else 'out',
+            'log_times': f"{format_time12(r['clock_in_time'])}–{format_time12(r['clock_out_time']) if r['clock_out_time'] else '…'}",
+            'auto_closed': bool(r['auto_closed']),
+            'working_hours': format_hrs_min(total_hours),
+        })
+
+    return jsonify({'success': True, 'server_time': effective_now.isoformat(), 'updates': updates})
+
+
 def _is_on_leave(staff_id, on_date):
     """True if this staff member is On Leave on this date — either marked
     via the Attendance page (attendance_leave_marks) or covered by an

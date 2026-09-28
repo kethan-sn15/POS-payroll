@@ -138,13 +138,22 @@
                     </thead>
                     <tbody>
                         {% for r in rows %}
-                        <tr data-staff-row="{{ r.id }}">
+                        {# data-clock-state tells the live-poll JS (attendance-live.js)
+                           whether it's safe to patch this row's Log In/Out cell in
+                           place: a poll tick only ever reflects a plain check-in/
+                           check-out (attendance_records), never On Leave/On Break
+                           (separate tables, untouched by a kiosk scan) — so a row
+                           currently showing either of those is left alone entirely
+                           rather than risk overwriting a state the poll response
+                           can't represent. #}
+                        <tr data-staff-row="{{ r.id }}"
+                            data-clock-state="{{ 'leave' if r.on_leave else ('break' if r.on_break else 'normal') }}">
                             <td>{{ r.employee_id }}</td>
                             <td><strong>{{ r.first_name }} {{ r.last_name }}</strong></td>
                             <td>{{ r.department_name or '—' }}</td>
                             <td>{{ (r.work_start_time|time12) + ' – ' + (r.work_end_time|time12) if r.work_start_time and r.work_end_time else 'Not set' }}</td>
                             <td>{{ r.location_name or '—' }}</td>
-                            <td class="text-center col-loginout">
+                            <td class="text-center col-loginout" data-loginout-cell>
                                 <div class="d-inline-flex flex-column align-items-center gap-1">
                                     {% if r.on_leave %}
                                     <span class="mutual-exclusion-note">On Leave — no Log In/Out today</span>
@@ -197,6 +206,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='js/attendance-live.js') }}"></script>
 <script>
 var SELECTED_DATE = '{{ selected_date.isoformat() }}';
 var LOCATION_FILTER = '{{ location_filter or "" }}';
@@ -221,6 +231,17 @@ window.addEventListener('pageshow', function (e) {
 // bootstrap.Tooltip init pattern used app-wide (see e.g. departments/index.html).
 [].slice.call(document.querySelectorAll('.payroll-info-icon[data-bs-toggle="tooltip"]')).forEach(function (el) {
     new bootstrap.Tooltip(el);
+});
+
+// Live-reflects a login-page barcode scan (Mark Attendance) without a
+// manual reload — polling only (no sockets/SSE exist anywhere in this
+// app; see static/js/attendance-live.js for why and how). Only wired up
+// for the currently-selected date/location, and only while this tab is
+// actually visible/on this page — the file itself owns start/stop.
+AttendanceLive.start({
+    updatesUrl: '{{ url_for("payroll.attendance_updates") }}',
+    selectedDate: SELECTED_DATE,
+    locationFilter: LOCATION_FILTER,
 });
 </script>
 {% endblock %}

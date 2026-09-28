@@ -319,8 +319,13 @@
                 </a>
             </div>
             <div class="portal-nav-footer">
+                {# "Sign Out" (account session) — was "Logout", easily
+                   confused with the My Attendance page's "Clock Out" button
+                   (a completely different action: ending today's attendance
+                   record, not the login session). Renamed for that reason;
+                   "Sign In" already matches this on the login page. #}
                 <a class="portal-logout-link" href="{{ url_for('portal.logout') }}">
-                    <i class="ri-logout-box-r-line icon"></i>Logout
+                    <i class="ri-logout-box-r-line icon"></i>Sign Out
                 </a>
             </div>
         </nav>
