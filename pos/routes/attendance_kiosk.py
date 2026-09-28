@@ -26,12 +26,19 @@ active employee_id was presented, not who physically presented it.
 """
 from datetime import datetime, timedelta
 
+import psycopg2
 from flask import Blueprint, request, jsonify
 
 from database import execute_query, execute_query_one
 from .payroll import _effective_now, _is_on_leave
 
 attendance_kiosk_bp = Blueprint('attendance_kiosk', __name__)
+
+# attendance_scan_log.employee_id_raw is VARCHAR(50) (database.py's
+# init_attendance_scan_log_schema) — reject anything that wouldn't fit
+# rather than truncate it, so a too-long/garbage value never reaches the
+# INSERT and crashes with an unhandled StringDataRightTruncation.
+MAX_EMPLOYEE_ID_LEN = 50
 
 # Per-employee_id: blocks a rapid double-read of the same card (camera
 # catching the same frame twice, or someone re-presenting it a second
@@ -96,12 +103,24 @@ def scan():
     full name list. First name alone still confirms "yes, that's me" to
     whoever is physically at the scanner."""
     data = request.get_json(silent=True) or {}
-    employee_id_raw = (data.get('employee_id') or '').strip()
+    employee_id_raw = data.get('employee_id')
+    # A crafted/malformed body (e.g. a JSON number or object instead of a
+    # string) must not reach .strip()/the DB layer at all — both would
+    # otherwise raise an unhandled exception instead of this clean 400.
+    if not isinstance(employee_id_raw, str):
+        return jsonify({'success': False, 'status': 'error', 'message': 'No code scanned.'}), 400
+    employee_id_raw = employee_id_raw.strip()
     source_ip = request.remote_addr
     user_agent = request.headers.get('User-Agent')
 
     if not employee_id_raw:
         return jsonify({'success': False, 'status': 'error', 'message': 'No code scanned.'}), 400
+
+    if len(employee_id_raw) > MAX_EMPLOYEE_ID_LEN:
+        # Too long to be a real employee_id and too long for
+        # attendance_scan_log.employee_id_raw (VARCHAR(50)) — reject before
+        # any query, rather than let the later INSERT crash.
+        return jsonify({'success': False, 'status': 'not_recognized', 'message': 'Card not recognized.'})
 
     if _ip_attempts_within(source_ip, IP_WINDOW_SECONDS) >= IP_MAX_ATTEMPTS:
         # Checked before any staff lookup, so it can't be dodged by trying
@@ -118,9 +137,18 @@ def scan():
                          'message': 'Already scanned — please wait a moment.'}), 429
 
     staff = execute_query_one(
-        "SELECT id, first_name, is_active FROM staff WHERE employee_id = %s", (employee_id_raw,))
+        "SELECT id, first_name, is_active, portal_login_enabled FROM staff WHERE employee_id = %s",
+        (employee_id_raw,))
 
-    if not staff or not staff.get('is_active'):
+    # Same two access switches security.employee_access_block_message()
+    # checks for the (logged-in) Portal — is_active (Employee Profile
+    # Active/Inactive) AND portal_login_enabled (Employee Accounts > Login
+    # Access) must both be on. Deliberately collapsed into the same generic
+    # 'not_recognized' response as an unknown employee_id (rather than a
+    # distinct "access disabled" message): this endpoint has no login, so a
+    # scripted sweep through the ID range must not be able to tell a
+    # disabled/inactive employee_id apart from one that doesn't exist.
+    if not staff or not staff.get('is_active') or staff.get('portal_login_enabled') is False:
         _log_scan_attempt(employee_id_raw, staff['id'] if staff else None,
                            'not_recognized', False, source_ip, user_agent)
         return jsonify({'success': False, 'status': 'not_recognized', 'message': 'Card not recognized.'})
@@ -156,9 +184,25 @@ def scan():
         action = 'check_out'
         message = f"Clocked out — see you next time, {staff['first_name']}!"
     else:
-        execute_query(
-            "INSERT INTO attendance_records (staff_id, record_date, clock_in_time) VALUES (%s, %s, %s)",
-            (staff_id, target_date, now))
+        try:
+            execute_query(
+                "INSERT INTO attendance_records (staff_id, record_date, clock_in_time) VALUES (%s, %s, %s)",
+                (staff_id, target_date, now))
+        except psycopg2.errors.UniqueViolation:
+            # Two near-simultaneous scans of the same badge (a double-read,
+            # or the card presented twice within the same instant) can both
+            # pass the SELECT above before either INSERT commits — the
+            # other request won the race and already created today's row.
+            # Report the true state instead of letting the UNIQUE
+            # (staff_id, record_date) violation surface as a raw 500, and
+            # still log the attempt so it's reconstructable in the audit
+            # trail rather than silently vanishing.
+            _log_scan_attempt(employee_id_raw, staff_id, 'duplicate_scan', False, source_ip, user_agent)
+            # 200, not an error status — matches every sibling "not written"
+            # response below (blocked, already_checked_out): all are a
+            # normal decision this endpoint made, not a transport failure.
+            return jsonify({'success': False, 'status': 'duplicate_scan', 'first_name': staff['first_name'],
+                             'message': 'Already clocked in — please try again in a moment.'})
         action = 'check_in'
         message = f"Clocked in — welcome, {staff['first_name']}!"
 

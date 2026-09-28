@@ -58,6 +58,12 @@
         reader: null,
         controls: null,
         starting: false,
+        // Bumped by stopScanner() so a startScanner() call already in
+        // flight (its decodeFromVideoDevice() promise still pending) can
+        // tell, once that promise resolves, whether a newer start/stop
+        // cycle has since begun — see startScanner()'s myGeneration.
+        generation: 0,
+        active: false, // true only while the scan tab is the one currently shown — see showTab()
         processing: false, // true while a decoded code is being POSTed / its result is on screen
         countdownInterval: null,
         countdownStartedAt: null,
@@ -65,6 +71,7 @@
 
     function showTab(showScan) {
         var o = state.opts;
+        state.active = showScan;
         o.signInTabBtn.classList.toggle('active', !showScan);
         o.scanTabBtn.classList.toggle('active', showScan);
         o.signInTabBtn.setAttribute('aria-selected', String(!showScan));
@@ -179,6 +186,14 @@
         }
 
         state.starting = true;
+        // Captured now, compared against state.generation once the promise
+        // below settles — stopScanner() bumps state.generation, so if a
+        // toggle-away-and-back happens while this request is still
+        // pending, the stale attempt can tell it's been superseded instead
+        // of silently adopting a camera stream for a session that already
+        // ended (and, symmetrically, instead of leaving `starting` stuck
+        // true and blocking the NEW attempt from ever starting).
+        var myGeneration = state.generation;
         setHint('Starting camera…');
         finishResult(); // clears any leftover result/countdown from a previous session
 
@@ -187,12 +202,24 @@
         }
 
         state.reader.decodeFromVideoDevice(undefined, state.opts.videoEl, function (result) {
+            if (myGeneration !== state.generation) return; // decode from a superseded session
             onDecodeResult(result);
         }).then(function (controls) {
+            if (myGeneration === state.generation) state.starting = false;
+            // stopScanner() may have already run (a quick "Mark Attendance"
+            // -> "Back to Sign In" click) while this promise was still
+            // pending — state.controls was null then, so that stop had
+            // nothing to release. Discard this late-arriving camera/decode
+            // loop here instead of adopting it, so it can't keep running
+            // invisibly behind the Sign In tab.
+            if (!state.active || myGeneration !== state.generation) {
+                try { controls.stop(); } catch (e) { /* already stopped */ }
+                return;
+            }
             state.controls = controls;
-            state.starting = false;
             setHint('Ready to scan — align your ID card in the frame.');
         }).catch(function (err) {
+            if (myGeneration !== state.generation) return; // a newer session already owns `starting`/the hint
             state.starting = false;
             var name = err && err.name;
             if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -206,6 +233,12 @@
     }
 
     function stopScanner() {
+        // Invalidates any startScanner() call still waiting on its camera
+        // promise, and releases the `starting` lock immediately (rather
+        // than leaving it stuck true until that stale promise eventually
+        // settles) so a fresh startScanner() right after this can proceed.
+        state.generation++;
+        state.starting = false;
         finishResult();
         if (state.controls) {
             try { state.controls.stop(); } catch (e) { /* already stopped */ }
@@ -263,7 +296,14 @@
         // when the tab is merely backgrounded, resuming on return — same
         // visibility discipline as attendance-live.js's polling.
         document.addEventListener('visibilitychange', function () {
-            if (opts.scanPanel.style.display === 'none') return;
+            // Guard on state.active (set by showTab()), not the panel's
+            // inline style — showTab() only ever sets style.display to
+            // 'none' when explicitly switching AWAY from the scan tab, so
+            // on a plain page load (still showing Sign In) that style is
+            // '' rather than 'none', and this check would otherwise fail
+            // to short-circuit and start the camera on a background/
+            // foreground cycle of a plain sign-in visit.
+            if (!state.active) return;
             if (document.hidden) {
                 stopScanner();
             } else {
