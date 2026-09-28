@@ -3,10 +3,10 @@
 {% block title %}Timesheet Analytics{% endblock %}
 
 {% block content %}
-<div class="container-fluid">
+<div class="container-fluid pt-3 pb-2">
     {% include 'payroll/_breadcrumb.html' %}
     <!-- Page Header -->
-    <div class="row mb-4">
+    <div class="row mb-3">
         <div class="col-12">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
@@ -24,7 +24,7 @@
     </div>
 
     <!-- Timesheet Summary Cards -->
-    <div class="row mb-4">
+    <div class="row mb-3">
         {% set total_entries = monthly_hours|sum(attribute='total_entries') %}
         {% set total_hours = monthly_hours|sum(attribute='total_hours') %}
         {% set avg_hours = monthly_hours|sum(attribute='avg_hours_per_entry') / monthly_hours|length if monthly_hours else 0 %}
@@ -65,7 +65,7 @@
     </div>
 
     <!-- Monthly Hours Trends -->
-    <div class="row mb-4">
+    <div class="row mb-3">
         <div class="col-12">
             <div class="card">
                 <div class="card-header">
@@ -163,7 +163,7 @@
     </div>
 
     <!-- Department Hours & Weekly Trends -->
-    <div class="row mb-4">
+    <div class="row mb-3">
         <div class="col-12 mb-4">
             <div class="card">
                 <div class="card-header">

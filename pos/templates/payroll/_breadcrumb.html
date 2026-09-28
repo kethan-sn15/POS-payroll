@@ -23,7 +23,10 @@
    Forward step currently EXISTS, since the History API itself exposes no
    "can I go forward" check. #}
 <style>
-.payroll-breadcrumb-bar { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.1rem; flex-wrap: wrap; }
+/* 1rem — the same gap every other section boundary in Payroll uses (see
+   .payroll-card-row), so the space below the breadcrumb reads as part of
+   one consistent rhythm instead of a slightly-off 1.1rem outlier. */
+.payroll-breadcrumb-bar { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
 .payroll-nav-steps { display: flex; align-items: center; gap: .4rem; flex-shrink: 0; }
 .payroll-nav-step-btn {
     display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--sns-border);

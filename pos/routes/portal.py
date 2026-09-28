@@ -109,7 +109,24 @@ def login():
     — confirmed via a real browser test: opening this URL in a new tab
     while logged in landed on the portal dashboard instead of the login/
     scan page. Harmless to leave reachable while logged in: submitting the
-    form again just re-authenticates the same session."""
+    form again just re-authenticates the same session.
+
+    Instead, a signed-in visitor sees a small "Signed in as ..." notice
+    with a direct link to their dashboard (see already_signed_in_as below)
+    — so a plain revisit isn't a silent dead-end, without blocking the
+    scan panel the way a hard redirect would.
+
+    already_signed_in_as is deliberately gated on role == ROLE_EMPLOYEE,
+    not just session.get('authenticated') — this page (and this browser)
+    is also reachable while an ADMIN/manager is signed into the main app
+    (e.g. the same device, or the same browser profile). Showing "Signed
+    in as <admin>" with a "Go to Dashboard" link here would be both wrong
+    (an admin has no Employee Portal dashboard) and misleading — that link
+    would just bounce them straight back with a "That section is for
+    employee accounts only" flash (portal_login_required, above)."""
+    already_signed_in_as = None
+    if session.get('authenticated') and current_user_role() == ROLE_EMPLOYEE:
+        already_signed_in_as = session.get('user_name')
 
     if request.method == 'POST':
         email = (request.form.get('email') or '').strip().lower()
@@ -172,7 +189,7 @@ def login():
         flash(f"Welcome, {staff['first_name']}!", 'success')
         return redirect(url_for('portal.home'))
 
-    return render_template('portal/login.html')
+    return render_template('portal/login.html', already_signed_in_as=already_signed_in_as)
 
 
 @portal_bp.route('/logout')

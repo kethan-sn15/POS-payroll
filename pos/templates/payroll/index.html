@@ -39,13 +39,13 @@
 .payroll-accent-completed { color: var(--sns-primary); }
 .payroll-accent-total-pay { color: #0d47a1; }
 
-/* Uniform top-row cards (Employees, Log In/Out, Pay Calendar, Create Pay
+/* Uniform top-row cards (Employees, Clock In/Out, Pay Calendar, Create Pay
    Calendar, Location) — all share the exact same header label size/weight/
    color and card-body padding, so every header sits on the same line at
    the same size when the cards are viewed side by side. The value/subtext
    below is deliberately larger/bolder than the header in every card —
    Employees uses a bigger 2rem figure as the primary visual anchor;
-   text-value cards (Log In/Out, Pay Calendar, Create, Location) use a
+   text-value cards (Clock In/Out, Pay Calendar, Create, Location) use a
    smaller 1.05rem so longer text (a location name, a Pay Calendar's
    month/year) doesn't wrap or overflow — still clearly bigger/bolder than
    the .kpi-label header. */
@@ -287,7 +287,7 @@
 <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3 border-bottom">
     <div>
         <h1 class="h2 mb-0"><i class="ri-wallet-3-line icon page-title-icon"></i>Payroll</h1>
-        <p class="text-muted small mb-0">Employees, Pay Calendars, and pay calculation — day-based salary, no hourly tracking.</p>
+        <p class="text-muted small mb-0">Manage employees, pay calendars, and salary calculation.</p>
     </div>
     <div class="d-flex gap-2 align-items-center">
         {# Payroll Expense stays in this exact spot (top, next to History) —
@@ -325,7 +325,7 @@
     </div>
 </div>
 
-<!-- All primary cards in a single row: Employees, Log In/Out, Pay Calendar,
+<!-- All primary cards in a single row: Employees, Clock In/Out, Pay Calendar,
      Create Pay Calendar, Location. Auto-equal-width (col-md, no fixed
      number) so these 5 cards always fill the row evenly. -->
 <div class="row g-3 payroll-card-row">
@@ -351,7 +351,7 @@
         <a href="{{ url_for('payroll.attendance', location=location_filter or None, home_pay_calendar=(pay_calendar_id if pay_calendar_id else 'none'), home_expense_period=stats.payroll_expense_period) }}" class="text-decoration-none">
             <div class="card h-100 kpi-card-uniform kpi-card-center selector-card payroll-accent-card payroll-accent-clockinout" id="clockInOutCard">
                 <div class="card-body">
-                    <div class="text-muted small kpi-label">Log In/Out</div>
+                    <div class="text-muted small kpi-label">Clock In/Out</div>
                     <div class="kpi-value-text"><i class="ri-time-line icon kpi-value-icon me-2"></i>Attendance <i class="ri-arrow-right-s-line icon"></i></div>
                 </div>
             </div>
@@ -497,7 +497,12 @@
      counts). Full Cycle Detail page itself is still reachable from Pay
      Calendars History and from Employee Profile's breadcrumb trail, so it's
      not dead code. -->
-<div class="text-muted small text-truncate mb-1">{{ selected_calendar.name }}{{ ' · ' + current_location.name if current_location else '' }}</div>
+{# mb-3 (1rem) — matches the .payroll-card-row gap used above (KPI row ->
+   Pending Leave Requests card) and below (this label -> the cycle card),
+   so the whole page keeps one consistent vertical rhythm instead of this
+   label sitting noticeably tighter (mb-1/4px) against the card below it
+   than every other section gap on this page (16px). #}
+<div class="text-muted small text-truncate mb-3">{{ selected_calendar.name }}{{ ' · ' + current_location.name if current_location else '' }}</div>
 <div id="cycleContent" class="payroll-card-row">
     {% set origin_page = 'home' %}
     {% include 'payroll/payroll_cycles/_cycle_content.html' with context %}

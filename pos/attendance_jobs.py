@@ -1,10 +1,10 @@
 """Attendance auto-close / auto-On-Leave checks.
 
 Two things need to happen once an employee's shift is over for a given day:
-  1. If they Logged In but never Logged Out, auto-close their day at shift
+  1. If they Clocked In but never Clocked Out, auto-close their day at shift
      end (attendance_records.clock_out_time, auto_closed=TRUE) instead of
-     leaving them "still logged in" forever.
-  2. If they never Logged In at all, auto-mark that day On Leave
+     leaving them "still clocked in" forever.
+  2. If they never Clocked In at all, auto-mark that day On Leave
      (attendance_leave_marks, is_auto=TRUE) so it's visible and — per the
      confirmed policy change — feeds the Pay Calculator's Leave Days like
      any other On Leave mark. This is reviewable: an admin can always

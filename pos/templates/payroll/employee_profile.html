@@ -12,17 +12,16 @@
    which has been removed along with the original green/navy gradient. */
 .profile-header {
     background: var(--sns-surface); border: 1px solid var(--sns-border);
-    border-radius: 18px; padding: 1.75rem; color: var(--sns-ink); margin-bottom: .5rem;
+    border-radius: 18px; padding: 1.75rem; color: var(--sns-ink); margin-bottom: 1rem;
     display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap;
     box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 6px rgba(16,24,40,.05);
 }
-/* The card's own padding (1.75rem, needed for the avatar/name row) already
-   provides generous separation from its border — a full 1rem margin on top
-   of that (the old value) stacked with the info banner's own alert padding
-   to read as an oversized gap below the card. .5rem here matches the
-   standard card-to-notice gap used elsewhere (see timesheet.html's plain
-   .card.mb-3 immediately followed by its own alert-light banner) once this
-   card's extra padding is accounted for. */
+/* 1rem — the same gap every other section boundary in Payroll uses
+   (.payroll-card-row, the breadcrumb bar, Attendance's/Timesheet's own
+   card-to-notice gap). A prior .5rem value here was meant to match
+   timesheet.html's card-to-alert gap but no longer did (verified: that
+   gap is 16px, not 8px), leaving this page's header-to-notice gap
+   noticeably tighter than everywhere else. */
 .profile-avatar {
     width: 4.75rem; height: 4.75rem; border-radius: 50%; background: var(--sns-primary-soft);
     display: flex; align-items: center; justify-content: center;
@@ -234,7 +233,7 @@
        look misaligned. #}
     <div class="alert alert-light border small text-muted mb-3">
         <i class="ri-information-line icon me-1"></i>
-        Contact, Bank, Salary, and Pay Mode edited here are Payroll's own corrected view — they never change the Staff record. Bank Account Number and IFSC Code are required here. Hire Date, Department, Role, and Location are still managed in Staff.
+        Changes here update Payroll only, not the Staff record. Bank Account Number and IFSC Code are required. Hire Date, Department, Role, and Location are managed in Staff.
     </div>
     <div id="editProfileFeedback" class="mb-3"></div>
 
