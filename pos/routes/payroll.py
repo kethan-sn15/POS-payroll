@@ -3662,3 +3662,4 @@ def attendance_timesheet(staff_id):
                             total_month_hours=round(total_month_hours, 2),
                             total_leave_days=total_leave_days,
                             today=today, back_url=back_url, breadcrumbs=breadcrumbs)
+

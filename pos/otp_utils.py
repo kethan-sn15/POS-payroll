@@ -179,3 +179,4 @@ def send_auto_migrated_password_email(to_email: str, new_password: str, reset_ur
     except Exception as e:
         current_app.logger.error(f"Failed to send auto-migration notice to {to_email} ({purpose}): {type(e).__name__}")
         return FAILED, None
+

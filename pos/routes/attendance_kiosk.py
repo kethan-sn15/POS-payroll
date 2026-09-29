@@ -209,3 +209,4 @@ def scan():
     _log_scan_attempt(employee_id_raw, staff_id, action, True, source_ip, user_agent)
 
     return jsonify({'success': True, 'status': action, 'first_name': staff['first_name'], 'message': message})
+

@@ -19,3 +19,4 @@ fpdf2
 # attendance_kiosk.py). Pure Python, renders via Pillow (already above),
 # no system binary required.
 python-barcode>=0.15.1
+

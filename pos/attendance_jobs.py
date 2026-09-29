@@ -159,3 +159,4 @@ def start_attendance_background_job(app, interval_seconds=300):
     _job_started = True
     t = threading.Thread(target=_job_loop, args=(app, interval_seconds), daemon=True)
     t.start()
+

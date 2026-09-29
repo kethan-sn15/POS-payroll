@@ -105,3 +105,4 @@
 
     window.AttendanceLive = { start: start, stop: stop };
 })();
+

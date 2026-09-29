@@ -266,3 +266,4 @@ if __name__ == '__main__':
     # last — which is what actually produced the multi-second initial load,
     # not anything in the frontend's fetch logic.
     app.run(debug=True, host='0.0.0.0', port=5000, threaded=True)
+

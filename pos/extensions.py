@@ -4,3 +4,4 @@ Flask-Mail for now (OTP forgot-password emails — see otp_utils.py)."""
 from flask_mail import Mail
 
 mail = Mail()
+

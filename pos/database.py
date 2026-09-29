@@ -933,3 +933,4 @@ def record_audit_log(
             json.dumps(metadata) if metadata is not None else None,
         ),
     )
+

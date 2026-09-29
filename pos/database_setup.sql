@@ -1259,3 +1259,4 @@ BEGIN
     RAISE NOTICE 'Sip & Snack Portal Database Setup Complete!';
     RAISE NOTICE '================================================';
 END $$;
+

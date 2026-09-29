@@ -202,3 +202,4 @@ def get_current_staff_id():
 
     return _auto_create_staff_for_user(user_email)
 
+

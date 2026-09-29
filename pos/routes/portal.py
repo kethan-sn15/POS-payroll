@@ -759,3 +759,4 @@ def leave():
     breadcrumbs = [_home_crumb(), {'label': 'Request Leave', 'url': None}]
     return render_template('portal/leave.html', leave_types=leave_types, my_requests=my_requests,
                             today=date.today().isoformat(), breadcrumbs=breadcrumbs)
+

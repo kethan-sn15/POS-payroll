@@ -383,3 +383,4 @@ def get_dashboard_stats(location_id=None):
         print(f"Error getting dashboard stats: {e}")
 
     return stats
+

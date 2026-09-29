@@ -108,3 +108,4 @@ if __name__ == '__main__':
         apply = '--apply' in sys.argv
         reset_url = url_for('portal.forgot_password', _external=True)
         migrate(apply=apply, reset_url=reset_url)
+

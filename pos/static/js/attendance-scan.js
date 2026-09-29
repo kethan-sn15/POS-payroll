@@ -315,3 +315,4 @@
 
     window.AttendanceScan = { init: init };
 })();
+
